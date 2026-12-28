@@ -50,8 +50,26 @@ private struct DuplicateBookPrompt: Identifiable {
     let aggregated: AggregatedSearchBook
 }
 
+enum SearchSortMode: String, CaseIterable, Identifiable {
+    case relevance
+    case mostSources
+    case fastest
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .relevance: return "综合匹配"
+        case .mostSources: return "命中源最多"
+        case .fastest: return "响应最快"
+        }
+    }
+}
+
 struct SearchBooksView: View {
     @Environment(AppContainer.self) private var container
+    @AppStorage("novel_reader.search_sort") private var sortModeRaw: String = SearchSortMode.relevance.rawValue
+    @State private var history: [String] = SearchBooksView.loadHistory()
     @State private var query = ""
     @State private var aggregatedBooks: [AggregatedSearchBook] = []
     @State private var rawHitCount = 0
@@ -68,8 +86,63 @@ struct SearchBooksView: View {
     @State private var duplicatePrompt: DuplicateBookPrompt?
     @State private var enableT2S = TypographyConfig.load().enableT2S
 
+    private var sortMode: SearchSortMode {
+        SearchSortMode(rawValue: sortModeRaw) ?? .relevance
+    }
+
+    private var displayBooks: [AggregatedSearchBook] {
+        switch sortMode {
+        case .relevance:
+            return aggregatedBooks
+        case .mostSources:
+            return aggregatedBooks.sorted { $0.variants.count > $1.variants.count }
+        case .fastest:
+            return aggregatedBooks.sorted {
+                let l = $0.bestVariant.responseTimeMs > 0 ? $0.bestVariant.responseTimeMs : Int.max
+                let r = $1.bestVariant.responseTimeMs > 0 ? $1.bestVariant.responseTimeMs : Int.max
+                return l < r
+            }
+        }
+    }
+
     var body: some View {
         List {
+            if query.isEmpty && !isSearching && !history.isEmpty {
+                Section {
+                    ForEach(history, id: \.self) { item in
+                        Button {
+                            query = item
+                            startSearch()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                                Text(item)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                        }
+                    }
+                    .onDelete { offsets in
+                        history.remove(atOffsets: offsets)
+                        Self.saveHistory(history)
+                    }
+                } header: {
+                    HStack {
+                        Text("搜索历史")
+                        Spacer()
+                        Button("清空") {
+                            history.removeAll()
+                            Self.saveHistory(history)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .textCase(nil)
+                    }
+                }
+            }
+
             if isSearching {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 10) {
@@ -134,7 +207,7 @@ struct SearchBooksView: View {
                 }
             }
 
-            ForEach(aggregatedBooks) { book in
+            ForEach(displayBooks) { book in
                 HStack(alignment: .top, spacing: 12) {
                     BookCoverThumbnail(
                         title: display(book.title),
@@ -219,6 +292,22 @@ struct SearchBooksView: View {
         }
         .navigationTitle("书源搜书")
         .searchable(text: $query, prompt: "输入书名或作者")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker("结果排序", selection: Binding(
+                        get: { sortMode },
+                        set: { sortModeRaw = $0.rawValue }
+                    )) {
+                        ForEach(SearchSortMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                }
+            }
+        }
         .onSubmit(of: .search) {
             startSearch()
         }
@@ -338,6 +427,16 @@ struct SearchBooksView: View {
         enableT2S ? TextCleaner.convertTraditionalToSimplified(raw) : raw
     }
 
+    private static let historyKey = "novel_reader.search_history"
+
+    private static func loadHistory() -> [String] {
+        UserDefaults.standard.stringArray(forKey: historyKey) ?? []
+    }
+
+    private static func saveHistory(_ list: [String]) {
+        UserDefaults.standard.set(list, forKey: historyKey)
+    }
+
     private func stopSearch() {
         searchTask?.cancel()
         searchTask = nil
@@ -349,6 +448,12 @@ struct SearchBooksView: View {
     private func startSearch() {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+
+        var updated = history.filter { $0 != trimmed }
+        updated.insert(trimmed, at: 0)
+        if updated.count > 12 { updated = Array(updated.prefix(12)) }
+        history = updated
+        Self.saveHistory(updated)
 
         stopSearch()
         aggregatedBooks = []

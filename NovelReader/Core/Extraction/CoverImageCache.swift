@@ -182,6 +182,27 @@ final class CoverImageCache: @unchecked Sendable {
         try? data.write(to: path, options: .atomic)
     }
 
+    /// Total on-disk size of cached cover images, in bytes.
+    func diskBytes() -> Int64 {
+        let urls = (try? fileManager.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        return urls.reduce(0) { sum, url in
+            sum + Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+    }
+
+    /// Wipes memory + disk cover cache (covers are re-fetched lazily on next display).
+    func clearAll() {
+        lock.withLock {
+            memoryCache.removeAllObjects()
+            placeholderVerdicts.removeAll()
+            inFlightTasks.removeAll()
+        }
+        let urls = (try? fileManager.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: nil)) ?? []
+        for url in urls {
+            try? fileManager.removeItem(at: url)
+        }
+    }
+
     private func diskURL(for key: String) -> URL {
         let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
         return cacheDir.appendingPathComponent("\(digest).img")

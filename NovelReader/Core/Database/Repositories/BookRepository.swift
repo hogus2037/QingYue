@@ -429,6 +429,17 @@ final class BookRepository: @unchecked Sendable {
         }
     }
 
+    /// Drops every cached chapter body (keeps TOC metadata). Returns freed bytes.
+    @discardableResult
+    func clearAllChapterCaches() throws -> Int64 {
+        try writer.write { db in
+            let bytes = try Int64.fetchOne(db, sql: "SELECT COALESCE(SUM(byte_size), 0) FROM chapter_bodies") ?? 0
+            try db.execute(sql: "DELETE FROM chapter_bodies")
+            try db.execute(sql: "UPDATE chapters SET is_cached = 0, fetched_at = NULL, word_count = 0")
+            return bytes
+        }
+    }
+
     // MARK: - Reading Progress
 
     func fetchProgress(bookId: String) throws -> ReadingProgressRecord? {

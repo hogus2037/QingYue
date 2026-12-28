@@ -5,8 +5,13 @@ import WebKit
 struct ReaderContainerView: View {
     @Environment(AppContainer.self) private var container
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     let book: BookRecord
     let initialChapterId: String?
+
+    @State private var scrollOffset: CGFloat = 0
+    @State private var scrollContentHeight: CGFloat = 0
+    @State private var lastViewportHeight: CGFloat = 0
 
     @State private var viewModel: ReaderViewModel?
     @State private var showHUD = false
@@ -69,10 +74,16 @@ struct ReaderContainerView: View {
         UIApplication.shared.isIdleTimerDisabled = shouldStayAwake
     }
 
+    /// Resolves the effective reader theme, honoring "跟随系统" (dark → 夜间, light → 暖纸).
+    private func activeTheme(_ config: TypographyConfig) -> ReaderTheme {
+        guard config.themeFollowsSystem else { return config.theme }
+        return colorScheme == .dark ? .oledDark : .warmPaper
+    }
+
     @ViewBuilder
     private func readerBody(vm: ReaderViewModel) -> some View {
         @Bindable var vm = vm
-        let theme = vm.config.theme
+        let theme = activeTheme(vm.config)
 
         ZStack {
             theme.backgroundColor
@@ -362,51 +373,100 @@ struct ReaderContainerView: View {
         } message: {
             Text("当前为试读模式。加入书架后将保存阅读进度并支持追更提醒。")
         }
+        // Haptics (iOS 17 sensoryFeedback): light tick per page, medium thump per chapter change.
+        .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: vm.currentPageIndex) { _, _ in
+            !vm.isAutoPaging
+        }
+        .sensoryFeedback(.impact(weight: .medium), trigger: vm.currentChapter?.id) { _, _ in
+            !vm.isAutoPaging
+        }
     }
 
     private func scrollModeView(vm: ReaderViewModel, layout: ChapterLayout) -> some View {
-        let theme = vm.config.theme
-        return ScrollView {
-            VStack(alignment: .leading, spacing: vm.config.paragraphSpacing) {
-                Text(layout.chapterTitle)
-                    .font(.system(size: vm.config.fontSize + 5, weight: .semibold))
-                    .foregroundStyle(theme.textColor)
-                    .padding(.bottom, 8)
+        let theme = activeTheme(vm.config)
+        let displayBody = vm.config.enableT2S
+            ? TextCleaner.convertTraditionalToSimplified(vm.currentBodyText)
+            : vm.currentBodyText
+        let paragraphs = displayBody.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let scrollable = scrollContentHeight > 1 && scrollContentHeight > lastViewportHeight
+        let percent = scrollable
+            ? min(max(scrollOffset / max(1, scrollContentHeight - lastViewportHeight), 0), 1)
+            : 0
 
-                let displayBody = vm.config.enableT2S
-                    ? TextCleaner.convertTraditionalToSimplified(vm.currentBodyText)
-                    : vm.currentBodyText
-
-                ForEach(Array(displayBody.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.enumerated()), id: \.offset) { _, para in
-                    Text("　　" + para)
-                        .font(.system(size: vm.config.fontSize))
-                        .lineSpacing(vm.config.lineSpacing)
+        return GeometryReader { outer in
+            ScrollView {
+                // Lazy so a 3000-paragraph chapter does not build every Text up front.
+                LazyVStack(alignment: .leading, spacing: vm.config.paragraphSpacing) {
+                    Text(layout.chapterTitle)
+                        .font(.system(size: vm.config.fontSize + 5, weight: .semibold))
                         .foregroundStyle(theme.textColor)
-                }
+                        .padding(.bottom, 8)
 
-                HStack {
-                    Button("上一章") {
-                        Task { await vm.goPreviousChapter() }
+                    ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, para in
+                        Text("　　" + para)
+                            .font(.system(size: vm.config.fontSize))
+                            .lineSpacing(vm.config.lineSpacing)
+                            .foregroundStyle(theme.textColor)
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(!vm.hasPreviousChapter)
-                    Spacer()
-                    Button("下一章") {
-                        Task { await vm.goNextChapter() }
+
+                    HStack {
+                        Button("上一章") {
+                            Task { await vm.goPreviousChapter() }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!vm.hasPreviousChapter)
+                        Spacer()
+                        Button("下一章") {
+                            Task { await vm.goNextChapter() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(theme.hudAccentColor)
+                        .disabled(!vm.hasNextChapter)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(theme.hudAccentColor)
-                    .disabled(!vm.hasNextChapter)
+                    .padding(.top, 24)
                 }
-                .padding(.top, 24)
+                .padding(.horizontal, vm.config.horizontalMargin)
+                .padding(.vertical, 36)
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear
+                            .preference(key: ScrollOffsetPreferenceKey.self, value: -proxy.frame(in: .named("readerScroll")).minY)
+                            .preference(key: ScrollSizePreferenceKey.self, value: proxy.size.height)
+                    }
+                }
             }
-            .padding(.horizontal, vm.config.horizontalMargin)
-            .padding(.vertical, 36)
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                showHUD.toggle()
+            .coordinateSpace(name: "readerScroll")
+            .onPreferenceChange(ScrollOffsetPreferenceKey.self) { scrollOffset = $0 }
+            .onPreferenceChange(ScrollSizePreferenceKey.self) { scrollContentHeight = $0 }
+            .onAppear { lastViewportHeight = outer.size.height }
+            .onChange(of: outer.size.height) { _, h in lastViewportHeight = h }
+            .overlay(alignment: .bottomTrailing) {
+                if scrollable {
+                    Text("\(Int((percent * 100).rounded()))%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(theme.hudPrimaryTextColor)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(theme.hudSurfaceColor.opacity(0.92), in: Capsule())
+                        .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 18)
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(Rectangle())
+            // Same tap-zone contract as paged mode: left/right edges turn chapters, center toggles HUD.
+            .onTapGesture(coordinateSpace: .local) { location in
+                let ratio = location.x / max(1, outer.size.width)
+                if ratio < 0.25 {
+                    Task { await vm.goPreviousChapter(jumpToLastPage: true) }
+                } else if ratio > 0.75 {
+                    Task { await vm.goNextChapter() }
+                } else {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        showHUD.toggle()
+                    }
+                }
             }
         }
     }
@@ -414,7 +474,7 @@ struct ReaderContainerView: View {
     // MARK: - Qidian-Style HUD
 
     private func qidianHUDOverlay(vm: ReaderViewModel) -> some View {
-        let theme = vm.config.theme
+        let theme = activeTheme(vm.config)
 
         return VStack(spacing: 0) {
             // Top bar (Qidian clean light bar with thin chevron and right action icons)
@@ -760,9 +820,11 @@ struct ReaderContainerView: View {
 
     /// Fixed top header & bottom status bar (time + chapter progress) that stay rock-solid during page turns.
     private func fixedReaderChrome(vm: ReaderViewModel, layout: ChapterLayout, theme: ReaderTheme) -> some View {
-        let headerTitle = vm.currentPageIndex == 0
-            ? (vm.config.enableT2S ? TextCleaner.convertTraditionalToSimplified(vm.book.title) : vm.book.title)
-            : layout.chapterTitle
+        // Stable header: always the chapter title (book title only as fallback), so it never jumps on page 1.
+        let rawHeader = layout.chapterTitle.isEmpty ? vm.book.title : layout.chapterTitle
+        let headerTitle = vm.config.enableT2S
+            ? TextCleaner.convertTraditionalToSimplified(rawHeader)
+            : rawHeader
         let percent = Int((layout.progressFraction(forPageIndex: vm.currentPageIndex) * 100).rounded())
         let headerY = max(4, layout.contentRect.minY - 22)
         let footerY = layout.contentRect.maxY + 6
@@ -808,7 +870,7 @@ struct ReaderContainerView: View {
     }()
 
     private func tocSheet(vm: ReaderViewModel) -> some View {
-        let theme = vm.config.theme
+        let theme = activeTheme(vm.config)
         let ordered = tocReversed ? Array(vm.chapters.reversed()) : vm.chapters
         let keyword = tocSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayChapters = keyword.isEmpty ? ordered : ordered.filter { ch in
@@ -1186,4 +1248,14 @@ private struct InteractiveChallengeWebView: UIViewRepresentable {
             }
         }
     }
+}
+
+private struct ScrollOffsetPreferenceKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+private struct ScrollSizePreferenceKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }

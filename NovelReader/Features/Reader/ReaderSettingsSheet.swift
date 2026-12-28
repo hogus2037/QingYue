@@ -73,6 +73,51 @@ struct ReaderSettingsSheet: View {
                 }
             }
 
+            // Appearance mode: follow system dark/light, or pick a manual theme
+            HStack(spacing: 10) {
+                Text("外观")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.hudSecondaryTextColor)
+                    .frame(width: 36, alignment: .leading)
+
+                HStack(spacing: 8) {
+                    Button {
+                        onUpdate { $0.themeFollowsSystem = true }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "circle.lefthalf.filled")
+                                .font(.caption2)
+                            Text("跟随系统")
+                        }
+                        .font(.caption.weight(config.themeFollowsSystem ? .semibold : .regular))
+                        .foregroundStyle(config.themeFollowsSystem ? theme.hudAccentColor : theme.hudPrimaryTextColor)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 32)
+                        .background(theme.hudPillBackground, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .stroke(config.themeFollowsSystem ? theme.hudAccentColor : .clear, lineWidth: 1.2)
+                        )
+                    }
+
+                    Button {
+                        onUpdate { $0.themeFollowsSystem = false }
+                    } label: {
+                        Text("手动")
+                            .font(.caption.weight(!config.themeFollowsSystem ? .semibold : .regular))
+                            .foregroundStyle(!config.themeFollowsSystem ? theme.hudAccentColor : theme.hudPrimaryTextColor)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 32)
+                            .background(theme.hudPillBackground, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(!config.themeFollowsSystem ? theme.hudAccentColor : .clear, lineWidth: 1.2)
+                            )
+                    }
+                }
+            }
+
+            if !config.themeFollowsSystem {
             // Theme swatches row (Qidian rounded pills)
             HStack(spacing: 10) {
                 Text("背景")
@@ -105,6 +150,7 @@ struct ReaderSettingsSheet: View {
                         }
                     }
                 }
+            }
             }
 
             // Line spacing presets row
@@ -259,6 +305,7 @@ struct ReaderSettingsSheet: View {
                 }
             }
         }
+        .sensoryFeedback(.selection, trigger: config)
         .padding(.horizontal, 18)
         .padding(.top, 20)
         .padding(.bottom, 26)

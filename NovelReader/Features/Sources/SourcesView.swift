@@ -285,14 +285,19 @@ struct SourcesView: View {
                 }
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Menu {
-                        Button {
+                    // 高频操作外露：批量测试一键直达，测试中变停止
+                    Button {
+                        if isBatchTesting {
+                            stopBatchTest()
+                        } else {
                             startBatchTest(on: filteredSources)
-                        } label: {
-                            Label("测试当前列表（\(filteredSources.count) 个）", systemImage: "play.circle")
                         }
-                        .disabled(filteredSources.isEmpty || isBatchTesting)
+                    } label: {
+                        Image(systemName: isBatchTesting ? "stop.circle" : "play.circle")
+                    }
+                    .disabled(!isBatchTesting && filteredSources.isEmpty)
 
+                    Menu {
                         Button {
                             showTestKeywordAlert = true
                         } label: {

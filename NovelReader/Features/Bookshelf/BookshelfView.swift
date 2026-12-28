@@ -138,6 +138,12 @@ struct BookshelfView: View {
             .navigationTitle("书架")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    NavigationLink {
+                        SettingsView()
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+
                     if !syncingBookIds.isEmpty {
                         ProgressView()
                             .controlSize(.small)
@@ -171,6 +177,12 @@ struct BookshelfView: View {
                         handleSingleRefreshOutcome(book: target.book, outcome: outcome, interactive: false)
                     }
                 }
+            }
+            .sensoryFeedback(.success, trigger: statusBanner) { _, new in
+                new != nil && statusBannerIsHighlight && bannerChallenge == nil
+            }
+            .sensoryFeedback(.warning, trigger: statusBanner) { _, new in
+                new != nil && bannerChallenge != nil
             }
             .onAppear {
                 enableT2S = TypographyConfig.load().enableT2S
