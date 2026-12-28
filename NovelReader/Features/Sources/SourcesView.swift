@@ -1,14 +1,21 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 private enum SourceFilterTab: String, CaseIterable, Identifiable {
     case all = "全部"
     case enabled = "已启用"
     case disabled = "已禁用"
+    case failed = "失效"
+
+    var id: String { rawValue }
+}
+
+/// Network channel filter, kept out of the chip row (it is a secondary axis).
+private enum SourceChannelFilter: String, CaseIterable, Identifiable {
+    case all = "全部通道"
     case webView = "WebView"
     case http = "HTTP"
-    case passed = "可用"
-    case failed = "失效"
 
     var id: String { rawValue }
 }
@@ -49,6 +56,8 @@ struct SourcesView: View {
     @State private var sources: [BookSourceRecord] = []
     @State private var searchText = ""
     @State private var selectedFilter: SourceFilterTab = .all
+    @State private var channelFilter: SourceChannelFilter = .all
+    @State private var showFileImporter = false
     @State private var selectedGroup: String? = nil
     @State private var sortMode: SourceSortMode = .defaultOrder
 
@@ -99,10 +108,14 @@ struct SourcesView: View {
             case .all: break
             case .enabled: guard src.enabled else { return false }
             case .disabled: guard !src.enabled else { return false }
+            case .failed: guard testResults[src.id]?.isFailed == true else { return false }
+            }
+
+            // 1b. Channel filter
+            switch channelFilter {
+            case .all: break
             case .webView: guard src.preferWebView else { return false }
             case .http: guard !src.preferWebView else { return false }
-            case .passed: guard testResults[src.id]?.isPassed == true else { return false }
-            case .failed: guard testResults[src.id]?.isFailed == true else { return false }
             }
 
             // 2. Group filter
@@ -442,6 +455,35 @@ struct SourcesView: View {
                     .buttonStyle(.plain)
                 }
 
+                // Channel chip (WebView / HTTP)
+                Menu {
+                    ForEach(SourceChannelFilter.allCases) { c in
+                        Button {
+                            channelFilter = c
+                        } label: {
+                            if channelFilter == c {
+                                Label(c.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(c.rawValue)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "network")
+                        Text(channelFilter == .all ? "通道" : channelFilter.rawValue)
+                            .lineLimit(1)
+                    }
+                    .font(.caption.weight(channelFilter != .all ? .semibold : .regular))
+                    .foregroundStyle(channelFilter != .all ? .white : .primary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(
+                        channelFilter != .all ? Color.accentColor : Color(.secondarySystemBackground),
+                        in: Capsule()
+                    )
+                }
+
                 // Sort menu chip
                 Menu {
                     ForEach(SourceSortMode.allCases) { m in
@@ -516,9 +558,6 @@ struct SourcesView: View {
         case .all: return sources.count
         case .enabled: return sources.filter(\.enabled).count
         case .disabled: return sources.filter { !$0.enabled }.count
-        case .webView: return sources.filter(\.preferWebView).count
-        case .http: return sources.filter { !$0.preferWebView }.count
-        case .passed: return passedCount > 0 ? passedCount : nil
         case .failed: return failedIds.isEmpty ? nil : failedIds.count
         }
     }
@@ -538,6 +577,11 @@ struct SourcesView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
+                    if testResults[src.id]?.isFailed == true {
+                        Circle()
+                            .fill(Color.red)
+                            .frame(width: 6, height: 6)
+                    }
                     Text(src.name)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(src.enabled ? .primary : .secondary)
@@ -569,6 +613,10 @@ struct SourcesView: View {
                             .font(.caption)
                             .foregroundStyle(.quaternary)
                         testResultBadge(for: src, result: result)
+                    } else {
+                        Text("· 未测试")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
                     }
                 }
             }
@@ -680,9 +728,14 @@ struct SourcesView: View {
                 .foregroundStyle(.secondary)
         case .ok(let hits, let chapters, let ms):
             let chapText = chapters.map { " · 目录 \($0) 章" } ?? ""
-            Text("✓ 可用 · 搜到 \(hits) 本\(chapText) · \(ms)ms")
-                .font(.caption2.weight(.medium).monospacedDigit())
-                .foregroundStyle(.green)
+            HStack(spacing: 4) {
+                Text("✓ 可用")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.green)
+                Text("\(ms)ms · 搜到 \(hits) 本\(chapText)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
         case .challenge(let url):
             HStack(spacing: 8) {
                 Text("🛡️ 触发人机验证")
@@ -915,6 +968,16 @@ struct SourcesView: View {
                         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
                 }
 
+                Button {
+                    showFileImporter = true
+                } label: {
+                    Label("从文件导入（.json）", systemImage: "folder")
+                        .font(.footnote.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.bordered)
+
                 VStack(alignment: .leading, spacing: 6) {
                     Text("或直接粘贴书源 JSON / 链接（支持单个对象或大型数组）：")
                         .font(.footnote.weight(.medium))
@@ -947,6 +1010,22 @@ struct SourcesView: View {
             .padding()
             .navigationTitle("导入 Legado 书源")
             .navigationBarTitleDisplayMode(.inline)
+            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.json]) { result in
+                if case .success(let url) = result {
+                    Task { await importFromFile(url) }
+                }
+            }
+            .onAppear {
+                // Prefill from clipboard so paste-one-tap imports just work.
+                guard importURLText.isEmpty, importJSONText.isEmpty,
+                      let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !clip.isEmpty else { return }
+                if clip.hasPrefix("http://") || clip.hasPrefix("https://") {
+                    importURLText = clip
+                } else if clip.contains("{") || clip.contains("[") {
+                    importJSONText = clip
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("取消") { showImportSheet = false }
@@ -960,6 +1039,22 @@ struct SourcesView: View {
                     .disabled(isImporting || (importURLText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && importJSONText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 }
             }
+        }
+    }
+
+    private func importFromFile(_ url: URL) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let repo = container.sourceRepo
+        do {
+            let data = try Data(contentsOf: url)
+            let report = try await Task.detached(priority: .userInitiated) {
+                try repo.importLegadoData(data)
+            }.value
+            importMessage = "成功导入 \(report.imported) 个书源（跳过 \(report.skipped)）"
+            reload()
+        } catch {
+            importMessage = "文件导入失败：\(error.localizedDescription)"
         }
     }
 
