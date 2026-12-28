@@ -158,10 +158,11 @@ struct TypographyConfig: Codable, Equatable, Sendable {
     var pageTurnStyle: PageTurnStyle = .slide
     var enableT2S: Bool = true
     var autoPageIntervalSeconds: Double = 8
+    var keepScreenAwake: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case fontFamily, fontSize, lineSpacing, paragraphSpacing, firstLineIndentChars
-        case horizontalMargin, topMargin, bottomMargin, theme, pageTurnStyle, enableT2S, autoPageIntervalSeconds
+        case horizontalMargin, topMargin, bottomMargin, theme, pageTurnStyle, enableT2S, autoPageIntervalSeconds, keepScreenAwake
     }
 
     init() {}
@@ -180,6 +181,7 @@ struct TypographyConfig: Codable, Equatable, Sendable {
         pageTurnStyle = try c.decodeIfPresent(PageTurnStyle.self, forKey: .pageTurnStyle) ?? .slide
         enableT2S = try c.decodeIfPresent(Bool.self, forKey: .enableT2S) ?? true
         autoPageIntervalSeconds = try c.decodeIfPresent(Double.self, forKey: .autoPageIntervalSeconds) ?? 8
+        keepScreenAwake = try c.decodeIfPresent(Bool.self, forKey: .keepScreenAwake) ?? false
     }
 
     private static let storageKey = "novel_reader.typography_config.v1"

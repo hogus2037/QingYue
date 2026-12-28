@@ -1,8 +1,10 @@
 import SwiftUI
+import UIKit
 import WebKit
 
 struct ReaderContainerView: View {
     @Environment(AppContainer.self) private var container
+    @Environment(\.scenePhase) private var scenePhase
     let book: BookRecord
     let initialChapterId: String?
 
@@ -40,12 +42,31 @@ struct ReaderContainerView: View {
                     preloadScheduler: container.preloadScheduler
                 )
                 viewModel = vm
+                syncIdleTimer()
                 await vm.start(initialChapterId: initialChapterId)
+            } else {
+                syncIdleTimer()
             }
         }
+        .onChange(of: viewModel?.config.keepScreenAwake) { _, _ in
+            syncIdleTimer()
+        }
+        .onChange(of: viewModel?.isAutoPaging) { _, _ in
+            syncIdleTimer()
+        }
+        .onChange(of: scenePhase) { _, _ in
+            syncIdleTimer()
+        }
         .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
             viewModel?.stopPreloading()
         }
+    }
+
+    private func syncIdleTimer() {
+        let shouldStayAwake = scenePhase == .active
+            && ((viewModel?.config.keepScreenAwake ?? false) || (viewModel?.isAutoPaging ?? false))
+        UIApplication.shared.isIdleTimerDisabled = shouldStayAwake
     }
 
     @ViewBuilder
@@ -475,6 +496,15 @@ struct ReaderContainerView: View {
                         vm.updateConfig { $0.enableT2S.toggle() }
                     } label: {
                         Label(vm.config.enableT2S ? "切回原文繁体" : "开启繁转简", systemImage: "character.book.closed")
+                    }
+                    Button {
+                        vm.updateConfig { $0.keepScreenAwake.toggle() }
+                        vm.showToast(vm.config.keepScreenAwake ? "已开启屏幕常亮" : "已恢复系统自动熄屏")
+                    } label: {
+                        Label(
+                            vm.config.keepScreenAwake ? "关闭屏幕常亮" : "保持屏幕常亮",
+                            systemImage: vm.config.keepScreenAwake ? "sun.max.fill" : "sun.max"
+                        )
                     }
                     Button {
                         vm.toggleAutoPaging()

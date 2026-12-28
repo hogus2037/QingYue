@@ -214,6 +214,50 @@ struct ReaderSettingsSheet: View {
                         )
                 }
             }
+
+            // Keep screen awake row
+            HStack(spacing: 10) {
+                Text("屏幕")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.hudSecondaryTextColor)
+                    .frame(width: 36, alignment: .leading)
+
+                HStack(spacing: 8) {
+                    Button {
+                        onUpdate { $0.keepScreenAwake = false }
+                    } label: {
+                        Text("跟随系统熄屏")
+                            .font(.caption.weight(!config.keepScreenAwake ? .semibold : .regular))
+                            .foregroundStyle(!config.keepScreenAwake ? theme.hudAccentColor : theme.hudPrimaryTextColor)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 32)
+                            .background(theme.hudPillBackground, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(!config.keepScreenAwake ? theme.hudAccentColor : .clear, lineWidth: 1.2)
+                            )
+                    }
+
+                    Button {
+                        onUpdate { $0.keepScreenAwake = true }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "sun.max.fill")
+                                .font(.caption2)
+                            Text("保持屏幕常亮")
+                        }
+                        .font(.caption.weight(config.keepScreenAwake ? .semibold : .regular))
+                        .foregroundStyle(config.keepScreenAwake ? theme.hudAccentColor : theme.hudPrimaryTextColor)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 32)
+                        .background(theme.hudPillBackground, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .stroke(config.keepScreenAwake ? theme.hudAccentColor : .clear, lineWidth: 1.2)
+                        )
+                    }
+                }
+            }
         }
         .padding(.horizontal, 18)
         .padding(.top, 20)
