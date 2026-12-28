@@ -249,32 +249,34 @@ struct BookshelfView: View {
                         }
                     }
 
-                    // Line 2: 作者 · 读到 <chapter>                 [42%]
-                    let readingLine = bookReadingLine(item)
-                    if !readingLine.isEmpty {
+                    // Line 2: 作者
+                    if let author = item.book.author, !author.isEmpty {
+                        Text(display(author))
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    // Line 3: 最新章（有更新时红字）
+                    if let latest = item.book.latestChapterTitle, !latest.isEmpty {
+                        Text("最新：\(display(latest))")
+                            .font(.system(size: 13))
+                            .foregroundStyle(newCount > 0 ? Color(red: 0.84, green: 0.24, blue: 0.22) : .secondary)
+                            .lineLimit(1)
+                    }
+
+                    // Line 4: 读到（纯文字 + 百分比，不做进度条）
+                    if let progress = item.progress, !progress.chapterTitle.isEmpty {
                         HStack(spacing: 6) {
-                            Text(readingLine)
+                            Text("读到：\(display(progress.chapterTitle))")
                                 .font(.system(size: 13))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                             Spacer(minLength: 4)
-                            if let progress = item.progress {
-                                Text("\(Int((progress.chapterPercent * 100).rounded()))%")
-                                    .font(.system(size: 13).monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
+                            Text("\(Int((progress.chapterPercent * 100).rounded()))%")
+                                .font(.system(size: 13).monospacedDigit())
+                                .foregroundStyle(.tertiary)
                         }
-                        if let progress = item.progress {
-                            BookProgressBar(progress: progress.chapterPercent)
-                        }
-                    }
-
-                    // Line 3: 最新章
-                    if let latest = item.book.latestChapterTitle, !latest.isEmpty {
-                        Text("最新：\(display(latest))")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(newCount > 0 ? Color(red: 0.84, green: 0.24, blue: 0.22) : .secondary.opacity(0.85))
-                            .lineLimit(1)
                     }
                 }
 
@@ -288,18 +290,6 @@ struct BookshelfView: View {
         .contextMenu {
             bookContextMenu(item)
         }
-    }
-
-    /// Second line of a bookshelf list row: author + current reading chapter (latest chapter is Line 3).
-    private func bookReadingLine(_ item: BookshelfItem) -> String {
-        var parts: [String] = []
-        if let author = item.book.author, !author.isEmpty {
-            parts.append(display(author))
-        }
-        if let progress = item.progress, !progress.chapterTitle.isEmpty {
-            parts.append("读到 \(display(progress.chapterTitle))")
-        }
-        return parts.joined(separator: " · ")
     }
 
     private func bookshelfGridCard(_ item: BookshelfItem) -> some View {
@@ -647,26 +637,6 @@ struct BookshelfView: View {
         if let data = try? JSONEncoder().encode(map) {
             UserDefaults.standard.set(data, forKey: updateBadgesKey)
         }
-    }
-}
-
-/// Thin reading-progress bar shown under the "读到" line of a bookshelf list row.
-private struct BookProgressBar: View {
-    let progress: Double
-
-    var body: some View {
-        let clamped = min(max(progress.isFinite ? progress : 0, 0), 1)
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color(.secondarySystemFill))
-                Capsule()
-                    .fill(Color(red: 0.84, green: 0.24, blue: 0.22))
-                    .frame(width: clamped > 0 ? max(4, geo.size.width * clamped) : 0)
-            }
-        }
-        .frame(height: 3)
-        .accessibilityHidden(true)
     }
 }
 
