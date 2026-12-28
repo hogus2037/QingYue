@@ -138,12 +138,6 @@ struct BookshelfView: View {
             .navigationTitle("书架")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    NavigationLink {
-                        SettingsView()
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-
                     if !syncingBookIds.isEmpty {
                         ProgressView()
                             .controlSize(.small)

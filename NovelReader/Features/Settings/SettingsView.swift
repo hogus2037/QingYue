@@ -28,6 +28,25 @@ struct SettingsView: View {
     var body: some View {
         List {
             Section {
+                HStack(spacing: 12) {
+                    Image("LaunchLogo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 52, height: 52)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("轻阅")
+                            .font(.headline)
+                        Text("版本 \(versionString)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(.vertical, 4)
+            }
+
+            Section {
                 LabeledContent("章节正文缓存", value: bytes(chapterCacheBytes))
                 LabeledContent("封面图片缓存", value: bytes(coverCacheBytes))
                 Button("清理章节缓存", role: .destructive) { confirmClearChapters = true }
@@ -46,7 +65,6 @@ struct SettingsView: View {
             }
 
             Section("关于") {
-                LabeledContent("版本", value: versionString)
                 Link("GitHub · QingYue", destination: URL(string: "https://github.com/hogus2037/QingYue")!)
                 Link("GitHub · LegadoKit", destination: URL(string: "https://github.com/hogus2037/LegadoKit")!)
                 Text("轻阅（QingYue）以 GPL-3.0 开源，书源规则引擎 LegadoKit 以 MIT 开源。应用不内置任何第三方书源与小说内容，仅供个人学习使用。")
@@ -54,8 +72,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .navigationTitle("设置")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("我的")
         .overlay(alignment: .bottom) {
             if let statusText {
                 Text(statusText)

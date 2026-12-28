@@ -25,6 +25,14 @@ struct RootTabView: View {
                     Label("书源", systemImage: "square.stack.3d.up")
                 }
                 .tag(2)
+
+            NavigationStack {
+                SettingsView()
+            }
+            .tabItem {
+                Label("我的", systemImage: "person.crop.circle")
+            }
+            .tag(3)
         }
         .fullScreenCover(item: $container.activeReaderTarget) { target in
             ReaderContainerView(
