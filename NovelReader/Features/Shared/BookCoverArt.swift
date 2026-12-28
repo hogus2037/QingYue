@@ -11,7 +11,6 @@ struct BookCoverThumbnail: View {
     let title: String
     let coverUrl: String?
     let referer: String?
-    var author: String? = nil
     var cornerRadius: CGFloat = 6
 
     @State private var uiImage: UIImage?
@@ -24,7 +23,7 @@ struct BookCoverThumbnail: View {
                         .resizable()
                         .scaledToFill()
                 } else {
-                    GeneratedBookCover(title: title, author: author)
+                    GeneratedBookCover(title: title)
                 }
             }
             .overlay {
@@ -66,7 +65,6 @@ struct BookCoverThumbnail: View {
 /// The palette is stable per book, so the shelf looks intentional instead of random.
 struct GeneratedBookCover: View {
     let title: String
-    var author: String? = nil
 
     private static let palettes: [(Color, Color)] = [
         (Color(red: 0.24, green: 0.36, blue: 0.46), Color(red: 0.16, green: 0.26, blue: 0.34)),
@@ -107,16 +105,6 @@ struct GeneratedBookCover: View {
                     .lineLimit(4)
                     .minimumScaleFactor(0.75)
                     .padding(.horizontal, geo.size.width * 0.12)
-
-                // Author in small caps at the foot, only when there is room.
-                if let author, !author.isEmpty, geo.size.height > 60 {
-                    Text(author)
-                        .font(.system(size: max(8, geo.size.width * 0.11)))
-                        .foregroundStyle(Color.white.opacity(0.65))
-                        .lineLimit(1)
-                        .frame(maxHeight: .infinity, alignment: .bottom)
-                        .padding(.bottom, geo.size.height * 0.08)
-                }
             }
         }
     }

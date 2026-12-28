@@ -229,12 +229,11 @@ struct BookshelfView: View {
             Button {
                 openBook(item.book)
             } label: {
-                HStack(alignment: .center, spacing: 14) {
+                HStack(alignment: .top, spacing: 14) {
                     BookCoverThumbnail(
                         title: display(item.book.title),
                         coverUrl: item.book.coverUrl,
-                        referer: item.book.bookUrl,
-                        author: item.book.author.map { display($0) }
+                        referer: item.book.bookUrl
                     )
                     .frame(width: 64, height: 88)
                     .overlay {
@@ -249,7 +248,8 @@ struct BookshelfView: View {
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    // Top-aligned with the cover; spacing spreads the three lines over the cover height.
+                    VStack(alignment: .leading, spacing: 7) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
                             if item.book.isPinned {
                                 Image(systemName: "pin.fill")
@@ -328,8 +328,7 @@ struct BookshelfView: View {
                     BookCoverThumbnail(
                         title: display(item.book.title),
                         coverUrl: item.book.coverUrl,
-                        referer: item.book.bookUrl,
-                        author: item.book.author.map { display($0) }
+                        referer: item.book.bookUrl
                     )
                     .aspectRatio(3.0 / 4.1, contentMode: .fit)
                     .overlay {
