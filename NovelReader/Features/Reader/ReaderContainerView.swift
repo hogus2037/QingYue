@@ -295,7 +295,8 @@ struct ReaderContainerView: View {
                             withAnimation(.easeInOut(duration: 0.18)) {
                                 showSettings = false
                             }
-                        }
+                        },
+                        theme: theme
                     )
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
