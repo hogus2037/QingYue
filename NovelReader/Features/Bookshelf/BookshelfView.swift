@@ -195,9 +195,22 @@ struct BookshelfView: View {
     }
 
     /// Line 2 of a bookshelf row in 起点 style: "作者 · 阅读至章节名".
+    /// When the reader is already on the newest chapter, "阅读至" would repeat line 3's chapter name,
+    /// so the line collapses to just the author.
     private func readingLineText(_ item: BookshelfItem) -> String {
         let authorName = item.book.author?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let readingTitle = item.progress?.chapterTitle.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let latestTitle = item.book.latestChapterTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        func normalized(_ raw: String) -> String {
+            display(raw).split(whereSeparator: { $0.isWhitespace }).joined()
+        }
+
+        let caughtUp = !readingTitle.isEmpty
+            && !latestTitle.isEmpty
+            && normalized(readingTitle) == normalized(latestTitle)
+
+        if caughtUp { return authorName.isEmpty ? "" : display(authorName) }
         if !authorName.isEmpty && !readingTitle.isEmpty {
             return "\(display(authorName)) · 阅读至\(display(readingTitle))"
         }
