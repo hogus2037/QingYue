@@ -248,8 +248,8 @@ struct BookshelfView: View {
                         }
                     }
 
-                    // Top-aligned with the cover; spacing spreads the three lines over the cover height.
-                    VStack(alignment: .leading, spacing: 7) {
+                    // Top-aligned with the cover; spacing spreads the three lines over the full cover height (88pt).
+                    VStack(alignment: .leading, spacing: 11) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
                             if item.book.isPinned {
                                 Image(systemName: "pin.fill")
