@@ -30,6 +30,7 @@ struct BookshelfView: View {
     @Environment(AppContainer.self) private var container
     @AppStorage("novel_reader.bookshelf_layout") private var layoutModeRaw: String = BookshelfLayoutMode.list.rawValue
     @State private var items: [BookshelfItem] = []
+    @State private var shelfQuery = ""
     @State private var totalCacheBytes: Int64 = 0
     @State private var syncingBookIds: Set<String> = []
     @State private var enableT2S = TypographyConfig.load().enableT2S
@@ -46,6 +47,17 @@ struct BookshelfView: View {
 
     private var layoutMode: BookshelfLayoutMode {
         BookshelfLayoutMode(rawValue: layoutModeRaw) ?? .list
+    }
+
+    /// Shelf list filtered by the system pull-down search field (title or author, T2S-aware).
+    private var filteredItems: [BookshelfItem] {
+        let keyword = shelfQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return items }
+        let needle = display(keyword).lowercased()
+        return items.filter { item in
+            display(item.book.title).lowercased().contains(needle)
+                || (item.book.author.map { display($0).lowercased().contains(needle) } ?? false)
+        }
     }
 
     private let gridColumns = [
@@ -101,11 +113,13 @@ struct BookshelfView: View {
                             systemImage: "books.vertical",
                             description: Text("可以从「浏览器」打开小说章节点击原生阅读，或在「书源」中导入 Legado 书源搜索书籍。")
                         )
+                    } else if filteredItems.isEmpty {
+                        ContentUnavailableView.search(text: shelfQuery)
                     } else {
                         ScrollView {
                             if layoutMode == .grid {
                                 LazyVGrid(columns: gridColumns, spacing: 18) {
-                                    ForEach(items) { item in
+                                    ForEach(filteredItems) { item in
                                         bookshelfGridCard(item)
                                     }
                                 }
@@ -114,7 +128,7 @@ struct BookshelfView: View {
                                 .padding(.bottom, 28)
                             } else {
                                 LazyVStack(spacing: 0) {
-                                    ForEach(items) { item in
+                                    ForEach(filteredItems) { item in
                                         bookshelfListRow(item)
                                     }
                                 }
@@ -136,23 +150,13 @@ struct BookshelfView: View {
                 }
             }
             .navigationTitle("书架")
+            // 系统下拉搜索：书架内按书名/作者过滤；跨书源搜书仍在「书源」页入口
+            .searchable(text: $shelfQuery, prompt: "搜索书名或作者")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if !syncingBookIds.isEmpty {
                         ProgressView()
                             .controlSize(.small)
-                    } else if !items.isEmpty {
-                        Button {
-                            Task { await enrichAllMissingMetadata(force: true, showSummary: true) }
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                    }
-
-                    NavigationLink {
-                        SearchBooksView()
-                    } label: {
-                        Image(systemName: "magnifyingglass")
                     }
 
                     Button {
