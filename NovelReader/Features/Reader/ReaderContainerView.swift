@@ -5,7 +5,6 @@ import WebKit
 struct ReaderContainerView: View {
     @Environment(AppContainer.self) private var container
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.colorScheme) private var colorScheme
     let book: BookRecord
     let initialChapterId: String?
 
@@ -74,16 +73,10 @@ struct ReaderContainerView: View {
         UIApplication.shared.isIdleTimerDisabled = shouldStayAwake
     }
 
-    /// Resolves the effective reader theme, honoring "跟随系统" (dark → 夜间, light → 暖纸).
-    private func activeTheme(_ config: TypographyConfig) -> ReaderTheme {
-        guard config.themeFollowsSystem else { return config.theme }
-        return colorScheme == .dark ? .oledDark : .warmPaper
-    }
-
     @ViewBuilder
     private func readerBody(vm: ReaderViewModel) -> some View {
         @Bindable var vm = vm
-        let theme = activeTheme(vm.config)
+        let theme = vm.config.theme
 
         ZStack {
             theme.backgroundColor
@@ -374,17 +367,10 @@ struct ReaderContainerView: View {
         } message: {
             Text("当前为试读模式。加入书架后将保存阅读进度并支持追更提醒。")
         }
-        // Haptics (iOS 17 sensoryFeedback): light tick per page, medium thump per chapter change.
-        .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: vm.currentPageIndex) { _, _ in
-            !vm.isAutoPaging
-        }
-        .sensoryFeedback(.impact(weight: .medium), trigger: vm.currentChapter?.id) { _, _ in
-            !vm.isAutoPaging
-        }
     }
 
     private func scrollModeView(vm: ReaderViewModel, layout: ChapterLayout) -> some View {
-        let theme = activeTheme(vm.config)
+        let theme = vm.config.theme
         let displayBody = vm.config.enableT2S
             ? TextCleaner.convertTraditionalToSimplified(vm.currentBodyText)
             : vm.currentBodyText
@@ -475,7 +461,7 @@ struct ReaderContainerView: View {
     // MARK: - Qidian-Style HUD
 
     private func qidianHUDOverlay(vm: ReaderViewModel) -> some View {
-        let theme = activeTheme(vm.config)
+        let theme = vm.config.theme
 
         return VStack(spacing: 0) {
             // Top bar (Qidian clean light bar with thin chevron and right action icons)
@@ -871,7 +857,7 @@ struct ReaderContainerView: View {
     }()
 
     private func tocSheet(vm: ReaderViewModel) -> some View {
-        let theme = activeTheme(vm.config)
+        let theme = vm.config.theme
         let ordered = tocReversed ? Array(vm.chapters.reversed()) : vm.chapters
         let keyword = tocSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayChapters = keyword.isEmpty ? ordered : ordered.filter { ch in

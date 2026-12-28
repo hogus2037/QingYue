@@ -3,6 +3,8 @@ import SwiftUI
 struct RootTabView: View {
     @Environment(AppContainer.self) private var container
     @State private var selectedTab = 0
+    /// App-wide appearance mirrors the reader background theme: 夜间 → dark, everything else → light.
+    @State private var prefersDark = TypographyConfig.load().theme.isDark
 
     var body: some View {
         @Bindable var container = container
@@ -33,6 +35,11 @@ struct RootTabView: View {
                 Label("我的", systemImage: "person.crop.circle")
             }
             .tag(3)
+        }
+        .preferredColorScheme(prefersDark ? .dark : .light)
+        .onReceive(NotificationCenter.default.publisher(for: .typographyConfigDidChange)) { _ in
+            let dark = TypographyConfig.load().theme.isDark
+            if dark != prefersDark { prefersDark = dark }
         }
         .fullScreenCover(item: $container.activeReaderTarget) { target in
             ReaderContainerView(

@@ -8,7 +8,6 @@ struct SettingsView: View {
     @State private var chapterCacheBytes: Int64 = 0
     @State private var coverCacheBytes: Int64 = 0
     @State private var sourceCount = 0
-    @State private var typography = TypographyConfig.load()
     @State private var exportPayload: ExportPayload?
     @State private var confirmClearChapters = false
     @State private var confirmClearCovers = false
@@ -56,20 +55,6 @@ struct SettingsView: View {
                 Text("缓存")
             } footer: {
                 Text("清理后正文与封面会在下次打开时按需重新抓取，书架与阅读进度不受影响。")
-            }
-
-            Section {
-                Toggle("主题跟随系统（深色→夜间 / 浅色→暖纸）", isOn: Binding(
-                    get: { typography.themeFollowsSystem },
-                    set: { newValue in
-                        typography.themeFollowsSystem = newValue
-                        typography.save()
-                    }
-                ))
-            } header: {
-                Text("阅读")
-            } footer: {
-                Text("关闭时在阅读页设置面板里手动选背景主题。")
             }
 
             Section("书源") {
