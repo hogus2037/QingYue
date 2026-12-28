@@ -29,6 +29,13 @@ private enum SourceSortMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// Snapshot of a finished (or stopped) batch run, shown in a summary banner.
+private struct BatchTestSummary: Equatable {
+    var ok: Int
+    var challenge: Int
+    var failed: Int
+}
+
 private enum SourceTestResult: Equatable {
     case testing
     case ok(hits: Int, chapters: Int?, ms: Int)
@@ -74,6 +81,8 @@ struct SourcesView: View {
     @State private var isBatchTesting = false
     @State private var batchCompleted = 0
     @State private var batchTotal = 0
+    @State private var batchSummary: BatchTestSummary?
+    @State private var batchGeneration = 0
     @State private var batchTestTask: Task<Void, Never>?
     @State private var activeChallenge: PendingSourceChallenge?
     @State private var showTestKeywordAlert = false
@@ -182,64 +191,33 @@ struct SourcesView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // Top filter & sort chips bar
+                // 状态 chips + 右侧单一「筛选 / 排序」菜单
                 filterBar
 
-                // Batch testing live progress banner
+                // 批量测试：进行中显示进度，结束后显示结果汇总
                 if isBatchTesting {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text("测试中（\(batchCompleted)/\(batchTotal)）· 可用 \(passedCount) · 失效 \(failedIds.count)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                            Spacer()
-                            Button("停止") {
-                                stopBatchTest()
-                            }
-                            .font(.caption.weight(.semibold))
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                        }
-                        ProgressView(value: Double(batchCompleted), total: Double(max(1, batchTotal)))
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Color(.secondarySystemBackground))
+                    batchProgressBanner
+                } else if let summary = batchSummary {
+                    batchSummaryBanner(summary)
                 }
 
                 List {
-                    Section {
-                        if filteredSources.isEmpty {
-                            ContentUnavailableView(
-                                sources.isEmpty ? "还没有导入书源" : "没有匹配的书源",
-                                systemImage: sources.isEmpty ? "square.stack.3d.up" : "line.3.horizontal.decrease.circle",
-                                description: Text(sources.isEmpty ? "点右上角 + 导入 Legado 书源链接或 JSON，或新建空白书源。" : "可以切换上方筛选条件或清空搜索关键词。")
-                            )
-                        } else {
-                            ForEach(filteredSources) { src in
-                                sourceRow(src)
-                            }
-                        }
-                    } header: {
-                        HStack {
-                            Text("书源（\(filteredSources.count) / \(sources.count)）")
-                            Spacer()
-                            if !failedIds.isEmpty && !isBatchTesting {
-                                Button("删失效(\(failedIds.count))") {
-                                    confirmDeleteTitle = "删除全部 \(failedIds.count) 个测试失效书源？"
-                                    confirmDeleteIds = failedIds
-                                    showDeleteConfirm = true
-                                }
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.red)
-                                .textCase(nil)
-                            }
+                    if filteredSources.isEmpty {
+                        ContentUnavailableView(
+                            sources.isEmpty ? "还没有导入书源" : "没有匹配的书源",
+                            systemImage: sources.isEmpty ? "square.stack.3d.up" : "line.3.horizontal.decrease.circle",
+                            description: Text(sources.isEmpty ? "点右上角 + 导入 Legado 书源链接或 JSON，或新建空白书源。" : "可以切换上方筛选条件或清空搜索关键词。")
+                        )
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .frame(maxWidth: .infinity, minHeight: 360)
+                    } else {
+                        ForEach(filteredSources) { src in
+                            sourceRow(src)
                         }
                     }
                 }
-                .listStyle(.insetGrouped)
+                .listStyle(.plain)
                 // 常驻搜索栏：本页 List 嵌在 VStack 里且上方有横向 chips ScrollView，
                 // 下拉揭示手势在这种嵌套结构里不可靠（实测出不来），改为 drawer 常显。
                 .searchable(
@@ -399,131 +377,99 @@ struct SourcesView: View {
 
     // MARK: - Subviews
 
+    /// Any non-default option inside the filter menu (sort / channel / group)?
+    private var hasSecondaryFilter: Bool {
+        sortMode != .defaultOrder || channelFilter != .all || selectedGroup != nil
+    }
+
+    private var groupSelection: Binding<String?> {
+        Binding(
+            get: { selectedGroup },
+            set: { selectedGroup = $0 }
+        )
+    }
+
+    /// One row of chrome: status chips on the left, a single filter/sort menu on the right.
+    /// Channel / group / sort used to be three separate chips; they are secondary axes and
+    /// now live together in one menu so the status chips get the full width.
     private var filterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(SourceFilterTab.allCases) { tab in
-                    let isSelected = selectedFilter == tab
-                    let count = badgeCount(for: tab)
-                    Button {
-                        selectedFilter = tab
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(tab.rawValue)
-                            if let count {
-                                Text("\(count)")
-                                    .monospacedDigit()
-                                    .opacity(0.8)
-                            }
-                        }
-                        .font(.caption.weight(isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? .white : .primary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(
-                            isSelected ? Color.accentColor : Color(.secondarySystemBackground),
-                            in: Capsule()
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                // Channel chip (WebView / HTTP)
-                Menu {
-                    ForEach(SourceChannelFilter.allCases) { c in
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(SourceFilterTab.allCases) { tab in
+                        let isSelected = selectedFilter == tab
+                        let count = badgeCount(for: tab)
                         Button {
-                            channelFilter = c
+                            selectedFilter = tab
                         } label: {
-                            if channelFilter == c {
-                                Label(c.rawValue, systemImage: "checkmark")
-                            } else {
-                                Text(c.rawValue)
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "network")
-                        Text(channelFilter == .all ? "通道" : channelFilter.rawValue)
-                            .lineLimit(1)
-                    }
-                    .font(.caption.weight(channelFilter != .all ? .semibold : .regular))
-                    .foregroundStyle(channelFilter != .all ? .white : .primary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(
-                        channelFilter != .all ? Color.accentColor : Color(.secondarySystemBackground),
-                        in: Capsule()
-                    )
-                }
-
-                // Sort menu chip
-                Menu {
-                    ForEach(SourceSortMode.allCases) { m in
-                        Button {
-                            sortMode = m
-                        } label: {
-                            if sortMode == m {
-                                Label(m.rawValue, systemImage: "checkmark")
-                            } else {
-                                Text(m.rawValue)
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.up.arrow.down")
-                        Text(sortMode == .defaultOrder ? "排序" : sortMode.rawValue)
-                            .lineLimit(1)
-                    }
-                    .font(.caption.weight(sortMode != .defaultOrder ? .semibold : .regular))
-                    .foregroundStyle(sortMode != .defaultOrder ? .white : .primary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(
-                        sortMode != .defaultOrder ? Color.accentColor : Color(.secondarySystemBackground),
-                        in: Capsule()
-                    )
-                }
-
-                if !availableGroups.isEmpty {
-                    Menu {
-                        Button("全部分组") { selectedGroup = nil }
-                        Divider()
-                        ForEach(availableGroups, id: \.self) { g in
-                            Button {
-                                selectedGroup = g
-                            } label: {
-                                if selectedGroup == g {
-                                    Label(g, systemImage: "checkmark")
-                                } else {
-                                    Text(g)
+                            HStack(spacing: 4) {
+                                Text(tab.rawValue)
+                                if let count {
+                                    Text("\(count)")
+                                        .monospacedDigit()
+                                        .opacity(0.75)
                                 }
                             }
+                            .font(.caption.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? .white : .primary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(
+                                isSelected ? Color.accentColor : Color(.secondarySystemBackground),
+                                in: Capsule()
+                            )
                         }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "folder")
-                            Text(selectedGroup ?? "分组")
-                                .lineLimit(1)
-                            Image(systemName: "chevron.down")
-                                .font(.caption2)
-                        }
-                        .font(.caption.weight(selectedGroup != nil ? .semibold : .regular))
-                        .foregroundStyle(selectedGroup != nil ? .white : .primary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(
-                            selectedGroup != nil ? Color.accentColor : Color(.secondarySystemBackground),
-                            in: Capsule()
-                        )
+                        .buttonStyle(.plain)
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+
+            filterMenu
         }
-        .background(Color(.systemGroupedBackground))
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
+        .padding(.vertical, 8)
+        .background(Color(.systemBackground))
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private var filterMenu: some View {
+        Menu {
+            Picker("排序", selection: $sortMode) {
+                ForEach(SourceSortMode.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
+            }
+
+            Divider()
+
+            Picker("通道", selection: $channelFilter) {
+                ForEach(SourceChannelFilter.allCases) { channel in
+                    Text(channel.rawValue).tag(channel)
+                }
+            }
+
+            if !availableGroups.isEmpty {
+                Divider()
+
+                Picker("分组", selection: groupSelection) {
+                    Text("全部分组").tag(String?.none)
+                    ForEach(availableGroups, id: \.self) { group in
+                        Text(group).tag(String?.some(group))
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "line.3.horizontal.decrease.circle")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(hasSecondaryFilter ? .white : .primary)
+                .frame(width: 34, height: 30)
+                .background(
+                    hasSecondaryFilter ? Color.accentColor : Color(.secondarySystemBackground),
+                    in: Capsule()
+                )
+        }
+        .disabled(sources.isEmpty)
     }
 
     private func badgeCount(for tab: SourceFilterTab) -> Int? {
@@ -539,90 +485,62 @@ struct SourcesView: View {
     private func sourceRow(_ src: BookSourceRecord) -> some View {
         let isPicked = selectedIds.contains(src.id)
         let result = testResults[src.id]
-        let hostText = URL(string: src.sourceUrl)?.host ?? src.sourceUrl
 
-        HStack(spacing: 10) {
+        HStack(alignment: .center, spacing: 12) {
             if isSelecting {
                 Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
-                    .foregroundStyle(isPicked ? Color.accentColor : .secondary)
+                    .foregroundStyle(isPicked ? Color.accentColor : Color.secondary)
             }
 
+            // Left: name + host · channel · group (+ single-test detail when we have it)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    if testResults[src.id]?.isFailed == true {
+                    if result?.isFailed == true {
                         Circle()
                             .fill(Color.red)
                             .frame(width: 6, height: 6)
                     }
                     Text(src.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(src.enabled ? .primary : .secondary)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(src.enabled ? Color.primary : Color.secondary)
                         .lineLimit(1)
-
-                    Text(src.preferWebView ? "WebView" : "HTTP")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(src.preferWebView ? .orange : .blue)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background((src.preferWebView ? Color.orange : Color.blue).opacity(0.12), in: Capsule())
-
-                    if let group = src.groupName, !group.isEmpty {
-                        Text(group)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                    }
                 }
 
-                HStack(spacing: 6) {
-                    Text(hostText)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                Text(sourceSubtitle(src))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
 
-                    if let result {
-                        Text("·")
-                            .font(.caption)
-                            .foregroundStyle(.quaternary)
-                        testResultBadge(for: src, result: result)
-                    } else {
-                        Text("· 未测试")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    }
+                if case .ok(let hits, let chapters, _) = result, let chapters {
+                    Text("搜到 \(hits) 本 · 目录 \(chapters) 章")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .monospacedDigit()
                 }
             }
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 8)
 
+            // Right: enable switch on top, compact test status underneath.
+            // Per-row play button removed — single test lives in swipe / context menu / batch run.
             if !isSelecting {
-                Button {
-                    Task { await testSingleSource(src, forceWebView: false) }
-                } label: {
-                    if case .testing = result {
-                        ProgressView().controlSize(.small)
-                            .frame(width: 28, height: 28)
-                    } else {
-                        Image(systemName: "play.circle")
-                            .font(.system(size: 20))
-                            .foregroundStyle(.green)
-                            .frame(width: 28, height: 28)
-                    }
-                }
-                .buttonStyle(.plain)
+                VStack(alignment: .trailing, spacing: 6) {
+                    Toggle("", isOn: Binding(
+                        get: { src.enabled },
+                        set: { val in
+                            try? container.sourceRepo.setEnabled(id: src.id, enabled: val)
+                            reload()
+                        }
+                    ))
+                    .labelsHidden()
 
-                Toggle("", isOn: Binding(
-                    get: { src.enabled },
-                    set: { val in
-                        try? container.sourceRepo.setEnabled(id: src.id, enabled: val)
-                        reload()
-                    }
-                ))
-                .labelsHidden()
+                    statusLabel(for: src, result: result)
+                }
+                .frame(maxWidth: 160, alignment: .trailing)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 6)
         .contentShape(Rectangle())
         .onTapGesture {
             if isSelecting {
@@ -692,42 +610,102 @@ struct SourcesView: View {
         }
     }
 
+    private func sourceSubtitle(_ src: BookSourceRecord) -> String {
+        var parts: [String] = [URL(string: src.sourceUrl)?.host ?? src.sourceUrl]
+        if src.preferWebView { parts.append("WebView") }
+        if let group = src.groupName, !group.isEmpty { parts.append(group) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Compact one-line status under the toggle. Untested rows show nothing —
+    /// a "未测试" tag on every row was pure noise.
     @ViewBuilder
-    private func testResultBadge(for src: BookSourceRecord, result: SourceTestResult) -> some View {
+    private func statusLabel(for src: BookSourceRecord, result: SourceTestResult?) -> some View {
         switch result {
+        case .none:
+            EmptyView()
         case .testing:
-            Text("正在测试搜书与目录…")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-        case .ok(let hits, let chapters, let ms):
-            let chapText = chapters.map { " · 目录 \($0) 章" } ?? ""
-            HStack(spacing: 4) {
-                Text("✓ 可用")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.green)
-                Text("\(ms)ms · 搜到 \(hits) 本\(chapText)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
+            ProgressView().controlSize(.mini)
+        case .ok(_, _, let ms):
+            Text("✓ \(ms)ms")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.green)
         case .challenge(let url):
-            HStack(spacing: 8) {
-                Text("🛡️ 触发人机验证")
-                    .font(.caption2.weight(.medium))
+            Button {
+                activeChallenge = PendingSourceChallenge(source: src, challengeURL: url)
+            } label: {
+                Text("需验证")
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(.orange)
-                Button("去验证") {
-                    activeChallenge = PendingSourceChallenge(source: src, challengeURL: url)
-                }
-                .font(.caption2.weight(.semibold))
-                .buttonStyle(.borderedProminent)
-                .tint(.orange)
-                .controlSize(.mini)
             }
+            .buttonStyle(.plain)
         case .failed(let reason):
             Text("× \(reason)")
                 .font(.caption2)
                 .foregroundStyle(.red)
                 .lineLimit(1)
         }
+    }
+
+    private var batchProgressBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("测试中 \(batchCompleted)/\(batchTotal) · 可用 \(passedCount) · 失效 \(failedIds.count)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                Spacer()
+                Button("停止") {
+                    stopBatchTest()
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+            ProgressView(value: Double(batchCompleted), total: Double(max(1, batchTotal)))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color(.systemBackground))
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    /// Shown after a batch run finishes (or is stopped) so the outcome is visible
+    /// even after the rows scroll past; offers the usual follow-up (purge failures).
+    private func batchSummaryBanner(_ summary: BatchTestSummary) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: summary.failed == 0 ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .foregroundStyle(summary.failed == 0 ? .green : .orange)
+            Text("可用 \(summary.ok) · 需验证 \(summary.challenge) · 失效 \(summary.failed)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if summary.failed > 0 {
+                Button("删除失效") {
+                    batchSummary = nil
+                    confirmDeleteTitle = "删除全部 \(failedIds.count) 个测试失效书源？"
+                    confirmDeleteIds = failedIds
+                    showDeleteConfirm = true
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.red)
+            }
+            Button {
+                batchSummary = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Color(.systemBackground))
+        .overlay(alignment: .bottom) { Divider() }
     }
 
     private var multiSelectBottomBar: some View {
@@ -806,13 +784,18 @@ struct SourcesView: View {
     private func startBatchTest(on targets: [BookSourceRecord]) {
         stopBatchTest()
         guard !targets.isEmpty else { return }
+        // Only a *new* run bumps the generation; a manual stop keeps it so the
+        // finishing task still writes its partial summary.
+        batchGeneration += 1
 
         let kw = testKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "凡人" : testKeyword
         let contentService = container.contentService
 
+        batchSummary = nil
         batchTotal = targets.count
         batchCompleted = 0
         isBatchTesting = true
+        let generation = batchGeneration
 
         let httpTargets = targets.filter { !$0.preferWebView }
         let webTargets = targets.filter { $0.preferWebView }
@@ -863,7 +846,22 @@ struct SourcesView: View {
             }
 
             await MainActor.run {
+                // A newer run started meanwhile? It owns the state — don't clobber it.
+                // A manually stopped run (same generation) still gets its partial summary.
+                guard self.batchGeneration == generation else { return }
                 self.isBatchTesting = false
+
+                var summary = BatchTestSummary(ok: 0, challenge: 0, failed: 0)
+                for src in targets {
+                    switch self.testResults[src.id] {
+                    case .ok: summary.ok += 1
+                    case .challenge: summary.challenge += 1
+                    case .failed: summary.failed += 1
+                    case .testing, .none: break
+                    }
+                }
+                self.batchSummary = summary
+
                 if self.passedCount > 0 && self.sortMode == .defaultOrder {
                     self.sortMode = .testedFastest
                 }
