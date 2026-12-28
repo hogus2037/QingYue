@@ -36,6 +36,44 @@ private struct BatchTestSummary: Equatable {
     var failed: Int
 }
 
+/// Appends batch-test diagnostics to Documents/batch-test.log so we can read the
+/// memory trend and the last in-flight source even if the process is killed
+/// without a crash report (which is what we are chasing).
+enum BatchTestDiagnostics {
+    static let logFileURL: URL? = {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("batch-test.log")
+    }()
+
+    static func footprintMB() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) { ptr in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard kr == KERN_SUCCESS else { return -1 }
+        return Int(info.phys_footprint) / 1_048_576
+    }
+
+    static func log(_ line: String) {
+        #if DEBUG
+        guard let url = logFileURL else { return }
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let data = "\(stamp) mem=\(footprintMB())MB \(line)\n".data(using: .utf8)
+        guard let data else { return }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url)
+        }
+        #endif
+    }
+}
+
 private enum SourceTestResult: Equatable {
     case testing
     case ok(hits: Int, chapters: Int?, ms: Int)
@@ -84,6 +122,7 @@ struct SourcesView: View {
     @State private var batchSummary: BatchTestSummary?
     @State private var batchGeneration = 0
     @State private var batchTestTask: Task<Void, Never>?
+    @State private var autoBatchStarted = false
     @State private var activeChallenge: PendingSourceChallenge?
     @State private var showTestKeywordAlert = false
 
@@ -177,6 +216,15 @@ struct SourcesView: View {
         case .testing: return 2
         case .none: return 3
         case .failed: return 4
+        }
+    }
+
+    private static func resultKind(_ result: SourceTestResult) -> String {
+        switch result {
+        case .ok(_, _, let ms): return "ok \(ms)ms"
+        case .challenge: return "challenge"
+        case .failed(let reason): return "fail \(reason.prefix(40))"
+        case .testing: return "testing"
         }
     }
 
@@ -370,7 +418,17 @@ struct SourcesView: View {
                     Task { await testSingleSource(item.source, forceWebView: true) }
                 }
             }
-            .onAppear { reload() }
+            .onAppear {
+                reload()
+                #if DEBUG
+                // Simulator diagnostics: `--autobatch` starts a full batch test right away.
+                if CommandLine.arguments.contains("--autobatch"), !autoBatchStarted, !sources.isEmpty {
+                    autoBatchStarted = true
+                    let targets = filteredSources
+                    Task { @MainActor in startBatchTest(on: targets) }
+                }
+                #endif
+            }
             .onDisappear { stopBatchTest() }
         }
     }
@@ -801,6 +859,11 @@ struct SourcesView: View {
         let webTargets = targets.filter { $0.preferWebView }
 
         batchTestTask = Task.detached(priority: .userInitiated) {
+            await MainActor.run {
+                if let url = BatchTestDiagnostics.logFileURL { try? FileManager.default.removeItem(at: url) }
+                BatchTestDiagnostics.log("batch start total=\(targets.count) http=\(httpTargets.count) web=\(webTargets.count)")
+            }
+
             // 1. High-concurrency HTTP batch check (16 lanes, search-level fast validation)
             if !httpTargets.isEmpty {
                 let maxConcurrency = 16
@@ -812,6 +875,7 @@ struct SourcesView: View {
                         let src = httpTargets[nextIdx]
                         nextIdx += 1
                         group.addTask {
+                            BatchTestDiagnostics.log("http begin \(src.name)")
                             let res = await Self.probeSource(src, keyword: kw, verifyToc: false, forceWebView: false, contentService: contentService)
                             return (src.id, res)
                         }
@@ -822,11 +886,14 @@ struct SourcesView: View {
                         await MainActor.run {
                             self.testResults[id] = res
                             self.batchCompleted += 1
+                            let name = self.sources.first { $0.id == id }?.name ?? "?"
+                            BatchTestDiagnostics.log("http \(self.batchCompleted)/\(targets.count) [\(Self.resultKind(res))] \(name)")
                         }
                         if nextIdx < httpTargets.count && !Task.isCancelled {
                             let src = httpTargets[nextIdx]
                             nextIdx += 1
                             group.addTask {
+                                BatchTestDiagnostics.log("http begin \(src.name)")
                                 let res = await Self.probeSource(src, keyword: kw, verifyToc: false, forceWebView: false, contentService: contentService)
                                 return (src.id, res)
                             }
@@ -838,12 +905,16 @@ struct SourcesView: View {
             // 2. Serial WebView check (avoids tripping site rate limits)
             for src in webTargets {
                 if Task.isCancelled { break }
+                BatchTestDiagnostics.log("web begin \(src.name)")
                 let res = await Self.probeSource(src, keyword: kw, verifyToc: false, forceWebView: false, contentService: contentService)
                 await MainActor.run {
                     self.testResults[src.id] = res
                     self.batchCompleted += 1
+                    BatchTestDiagnostics.log("web \(self.batchCompleted)/\(targets.count) [\(Self.resultKind(res))] \(src.name)")
                 }
             }
+
+            BatchTestDiagnostics.log("batch done")
 
             await MainActor.run {
                 // A newer run started meanwhile? It owns the state — don't clobber it.
@@ -889,8 +960,17 @@ struct SourcesView: View {
         }
 
         let started = Date()
+        let memBefore = BatchTestDiagnostics.footprintMB()
+        // A single probe must not eat hundreds of MB; log any big delta so the culprit is identifiable.
+        func reportSpike(stage: String, hits: Int? = nil) {
+            let delta = BatchTestDiagnostics.footprintMB() - memBefore
+            if delta >= 40 {
+                BatchTestDiagnostics.log("SPIKE \(stage) +\(delta)MB hits=\(hits.map(String.init) ?? "-") \(src.name)")
+            }
+        }
         do {
             let hits = try await contentService.search(keyword: keyword, sourceRecord: src, forceWebView: forceWebView)
+            reportSpike(stage: "search", hits: hits.count)
             let ms = max(1, Int(Date().timeIntervalSince(started) * 1000))
             guard let first = hits.first else {
                 return .failed("搜索无结果（\(ms)ms）")
@@ -914,12 +994,15 @@ struct SourcesView: View {
 
             return .ok(hits: hits.count, chapters: nil, ms: ms)
         } catch FetchError.blocked {
+            reportSpike(stage: "blocked")
             return .failed("已被网站封禁 (Blocked)")
         } catch FetchError.cloudflareChallenge(let url) {
             return .challenge(url)
         } catch FetchError.httpStatus(let code) {
+            reportSpike(stage: "http\(code)")
             return .failed("HTTP \(code)")
         } catch {
+            reportSpike(stage: "error")
             return .failed(error.localizedDescription)
         }
     }

@@ -55,6 +55,9 @@ final class SourceContentService: @unchecked Sendable {
             }
         }
         let elapsedMs = max(1, Int(Date().timeIntervalSince(startedAt) * 1000))
+        #if DEBUG
+        BatchTestDiagnostics.log("fetched \(sourceRecord.name) bytes=\(html.utf8.count) final=\(finalURL.absoluteString.prefix(80))")
+        #endif
         let items = (try? LegadoRuleEngine.evalElements(rule: ruleSearch.bookList, content: html, baseUrl: finalURL.absoluteString, source: legado)) ?? []
 
         var results: [SearchBookResult] = []

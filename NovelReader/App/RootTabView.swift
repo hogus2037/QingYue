@@ -2,9 +2,19 @@ import SwiftUI
 
 struct RootTabView: View {
     @Environment(AppContainer.self) private var container
-    @State private var selectedTab = 0
+    @State private var selectedTab = RootTabView.debugInitialTab
     /// App-wide appearance mirrors the reader background theme: 夜间 → dark, everything else → light.
     @State private var prefersDark = TypographyConfig.load().theme.isDark
+
+    #if DEBUG
+    /// Launching with `--autobatch` (simulator diagnostics) opens the sources tab directly so
+    /// SourcesView can kick off a batch test without any UI tapping.
+    private static var debugInitialTab: Int {
+        CommandLine.arguments.contains("--autobatch") ? 2 : 0
+    }
+    #else
+    private static var debugInitialTab: Int { 0 }
+    #endif
 
     var body: some View {
         @Bindable var container = container
