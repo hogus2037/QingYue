@@ -102,8 +102,6 @@ struct BookshelfView: View {
                                 LazyVStack(spacing: 0) {
                                     ForEach(items) { item in
                                         bookshelfListRow(item)
-                                        Divider()
-                                            .padding(.leading, 104)
                                     }
                                 }
                                 .padding(.bottom, 24)
@@ -182,19 +180,19 @@ struct BookshelfView: View {
         container.openReader(book: book)
     }
 
-    /// Line 2 of a bookshelf row in 起点 style: "作者 —— 阅读至 章节名".
+    /// Line 2 of a bookshelf row in 起点 style: "作者 · 阅读至章节名".
     private func readingLineText(_ item: BookshelfItem) -> String {
         let authorName = item.book.author?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let readingTitle = item.progress?.chapterTitle.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !authorName.isEmpty && !readingTitle.isEmpty {
-            return "\(display(authorName)) —— 阅读至 \(display(readingTitle))"
+            return "\(display(authorName)) · 阅读至\(display(readingTitle))"
         }
         if !authorName.isEmpty { return display(authorName) }
-        if !readingTitle.isEmpty { return "阅读至 \(display(readingTitle))" }
+        if !readingTitle.isEmpty { return "阅读至\(display(readingTitle))" }
         return ""
     }
 
-    /// Compact relative time in 起点 style: 刚刚 / 12分钟前 / 3小时前 / 2天前 / 1个月前 / 1年前.
+    /// Compact relative time in 起点 style: 刚刚 / 12分钟前 / 3小时前 / 2天前 / 4月前 / 7年前.
     private func relativeTimeText(_ timestamp: Double?) -> String {
         guard let timestamp, timestamp > 0 else { return "" }
         let seconds = max(0, Date().timeIntervalSince1970 - timestamp)
@@ -206,106 +204,89 @@ struct BookshelfView: View {
         let days = Int(seconds / 86400)
         if days < 30 { return "\(days)天前" }
         let months = days / 30
-        if months < 12 { return "\(months)个月前" }
+        if months < 12 { return "\(months)月前" }
         return "\(months / 12)年前"
     }
 
     private func bookshelfListRow(_ item: BookshelfItem) -> some View {
         let newCount = newChapterCounts[item.book.id] ?? 0
-        let unread = item.unreadChapters
-        let isFinished = item.progress != nil && item.effectiveTotalChapters > 1 && unread == 0
 
-        return Button {
-            openBook(item.book)
-        } label: {
-            HStack(alignment: .center, spacing: 16) {
-                ZStack(alignment: .topTrailing) {
+        return HStack(spacing: 0) {
+            Button {
+                openBook(item.book)
+            } label: {
+                HStack(alignment: .center, spacing: 16) {
                     BookCoverThumbnail(
                         title: display(item.book.title),
                         coverUrl: item.book.coverUrl,
                         referer: item.book.bookUrl
                     )
-                    .frame(width: 72, height: 98)
+                    .frame(width: 68, height: 92)
 
-                    if newCount > 0 {
-                        Text("+\(newCount)")
-                            .font(.system(size: 10, weight: .bold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color(red: 0.86, green: 0.22, blue: 0.20), in: Capsule())
-                            .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
-                            .offset(x: 4, y: -4)
-                    }
-                }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            if item.book.isPinned {
+                                Image(systemName: "pin.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(Color(red: 0.84, green: 0.24, blue: 0.22))
+                            }
+                            Text(display(item.book.title))
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        if item.book.isPinned {
-                            Image(systemName: "pin.fill")
-                                .font(.caption)
-                                .foregroundStyle(Color(red: 0.84, green: 0.24, blue: 0.22))
+                            // 起点式：有新章时只在书名后点一个小红点
+                            if newCount > 0 {
+                                Circle()
+                                    .fill(Color(red: 0.86, green: 0.22, blue: 0.20))
+                                    .frame(width: 6, height: 6)
+                                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+                            }
+                            Spacer(minLength: 0)
                         }
-                        Text(display(item.book.title))
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
 
-                        Spacer(minLength: 4)
-
-                        if newCount > 0 {
-                            Text("更新 +\(newCount)")
-                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color(red: 0.86, green: 0.22, blue: 0.20), in: Capsule())
-                        } else if isFinished {
-                            Text("已读完")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.green)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.green.opacity(0.12), in: Capsule())
-                        } else if item.progress != nil && unread > 0 {
-                            Text("未读 \(unread) 章")
-                                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        // Line 2: 作者 · 阅读至 章节名
+                        let readingLine = readingLineText(item)
+                        if !readingLine.isEmpty {
+                            Text(readingLine)
+                                .font(.system(size: 13))
                                 .foregroundStyle(.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color(.secondarySystemFill), in: Capsule())
+                                .lineLimit(1)
+                        }
+
+                        // Line 3: 4月前 · 第74章 赤锋
+                        if let latest = item.book.latestChapterTitle, !latest.isEmpty {
+                            let relative = relativeTimeText(item.book.latestChapterAt)
+                            Text(relative.isEmpty ? display(latest) : "\(relative) · \(display(latest))")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                     }
 
-                    // Line 2: 作者 —— 阅读至 章节名（起点风格）
-                    let readingLine = readingLineText(item)
-                    if !readingLine.isEmpty {
-                        Text(readingLine)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-
-                    // Line 3: 更新时间（x天前）· 最新章节
-                    if let latest = item.book.latestChapterTitle, !latest.isEmpty {
-                        let relative = relativeTimeText(item.book.latestChapterAt)
-                        let line3 = relative.isEmpty ? "最新：\(display(latest))" : "更新 \(relative) · \(display(latest))"
-                        Text(line3)
-                            .font(.system(size: 13))
-                            .foregroundStyle(newCount > 0 ? Color(red: 0.84, green: 0.24, blue: 0.22) : .secondary)
-                            .lineLimit(1)
-                    }
+                    Spacer(minLength: 0)
                 }
-
-                Spacer(minLength: 0)
+                .padding(.leading, 16)
+                .padding(.trailing, 2)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            bookContextMenu(item)
+            .buttonStyle(.plain)
+            .contextMenu {
+                bookContextMenu(item)
+            }
+
+            // 起点式右侧「···」菜单
+            Menu {
+                bookContextMenu(item)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 40, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .padding(.trailing, 4)
         }
     }
 
@@ -673,26 +654,10 @@ private struct BookCoverThumbnail: View {
                         .scaledToFill()
                 } else {
                     ZStack {
-                        LinearGradient(
-                            colors: [
-                                Color(red: 0.94, green: 0.90, blue: 0.84),
-                                Color(red: 0.87, green: 0.81, blue: 0.72)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        // Subtle book spine accent
-                        HStack(spacing: 0) {
-                            Rectangle()
-                                .fill(Color.black.opacity(0.08))
-                                .frame(width: 5)
-                            Spacer()
-                        }
-                        Text(String(title.prefix(6)))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color(red: 0.34, green: 0.27, blue: 0.20))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 10)
+                        Color(.systemGray6)
+                        Text("暂无封面")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
                     }
                 }
             }
