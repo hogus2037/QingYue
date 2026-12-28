@@ -211,19 +211,19 @@ struct BookshelfView: View {
     private func bookshelfListRow(_ item: BookshelfItem) -> some View {
         let newCount = newChapterCounts[item.book.id] ?? 0
 
-        return HStack(spacing: 0) {
+        return HStack(alignment: .top, spacing: 0) {
             Button {
                 openBook(item.book)
             } label: {
-                HStack(alignment: .center, spacing: 16) {
+                HStack(alignment: .top, spacing: 12) {
                     BookCoverThumbnail(
                         title: display(item.book.title),
                         coverUrl: item.book.coverUrl,
                         referer: item.book.bookUrl
                     )
-                    .frame(width: 68, height: 92)
+                    .frame(width: 54, height: 72)
 
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 3) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
                             if item.book.isPinned {
                                 Image(systemName: "pin.fill")
@@ -268,7 +268,7 @@ struct BookshelfView: View {
                 }
                 .padding(.leading, 16)
                 .padding(.trailing, 2)
-                .padding(.vertical, 12)
+                .padding(.vertical, 10)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -276,16 +276,17 @@ struct BookshelfView: View {
                 bookContextMenu(item)
             }
 
-            // 起点式右侧「···」菜单
+            // 起点式右侧「···」菜单（与书名行对齐）
             Menu {
                 bookContextMenu(item)
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.tertiary)
-                    .frame(width: 40, height: 44)
+                    .frame(width: 40, height: 30)
                     .contentShape(Rectangle())
             }
+            .padding(.top, 8)
             .padding(.trailing, 4)
         }
     }
