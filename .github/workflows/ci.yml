@@ -3,18 +3,46 @@ name: iOS CI
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'README.md'
+      - 'LICENSE'
+      - 'ARCHITECTURE.md'
+      - 'docs/**'
   pull_request:
     branches: [ main ]
+    paths-ignore:
+      - 'README.md'
+      - 'LICENSE'
+      - 'ARCHITECTURE.md'
+      - 'docs/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+
+      - name: Cache SwiftPM & DerivedData
+        uses: actions/cache@v4
+        with:
+          path: |
+            .spm-cache
+            .derivedData
+          key: ios-spm-${{ runner.os }}-${{ hashFiles('NovelReader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ hashFiles('NovelReader/**/*.swift', 'NovelReaderTests/**/*.swift') }}
+          restore-keys: |
+            ios-spm-${{ runner.os }}-${{ hashFiles('NovelReader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
+            ios-spm-${{ runner.os }}-
+
       - name: Build and run unit tests
         run: |
           xcodebuild test \
             -project NovelReader.xcodeproj \
             -scheme NovelReader \
             -destination 'platform=iOS Simulator,name=iPhone 16' \
+            -clonedSourcePackagesDirPath .spm-cache \
+            -derivedDataPath .derivedData \
             CODE_SIGNING_ALLOWED=NO
