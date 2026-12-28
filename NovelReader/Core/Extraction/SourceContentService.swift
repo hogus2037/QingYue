@@ -139,6 +139,7 @@ final class SourceContentService: @unchecked Sendable {
         var chapters: [TocChapterItem] = []
 
         // 1. Fetch book info page first to collect cover, author, title, intro (and possibly chapters + full TOC link)
+        var explicitRuleTocUrl: String?
         if let infoURL = candidates.infoUrl {
             let spec = LegadoRequestSpec.parse(template: infoURL, baseUrl: baseUrl, defaultHeadersJson: legado?.header, source: legado)
             do {
@@ -165,7 +166,9 @@ final class SourceContentService: @unchecked Sendable {
                         metadata.intro = v.contains("<") ? TextCleaner.extractParagraphsFromHTML(v) : v
                     }
                     if let r = infoRule.tocUrl, let v = try? LegadoRuleEngine.evalString(rule: r, content: infoScopePayload, baseUrl: finalURL.absoluteString, source: legado), !v.isEmpty {
-                        metadata.tocUrl = LegadoRequestSpec.resolveURL(v, baseUrl: finalURL.absoluteString)
+                        let resolved = LegadoRequestSpec.resolveURL(v, baseUrl: finalURL.absoluteString)
+                        metadata.tocUrl = resolved
+                        explicitRuleTocUrl = resolved
                     }
                 }
 
@@ -189,9 +192,12 @@ final class SourceContentService: @unchecked Sendable {
         // 2. If full TOC is requested and we have a dedicated TOC URL (or the detail page had few chapters), fetch TOC page
         if includeToc && (metadata.tocUrl != nil || chapters.count < 20) {
             var tocCandidates: [String] = []
-            tocCandidates.append(contentsOf: candidates.tocUrls)
-            if let discovered = metadata.tocUrl, !discovered.isEmpty, !tocCandidates.contains(discovered) {
+            // Prefer the freshly evaluated `ruleBookInfo.tocUrl` / discovered TOC URL ahead of any stale cached `book.tocUrl`
+            if let discovered = metadata.tocUrl, !discovered.isEmpty {
                 tocCandidates.append(discovered)
+            }
+            for u in candidates.tocUrls where !tocCandidates.contains(u) {
+                tocCandidates.append(u)
             }
 
             var tried = Set<String>()
@@ -201,7 +207,7 @@ final class SourceContentService: @unchecked Sendable {
                 guard !tried.contains(urlStr) else { continue }
                 tried.insert(urlStr)
 
-                let spec = LegadoRequestSpec.parse(template: urlStr, baseUrl: baseUrl, defaultHeadersJson: legado?.header)
+                let spec = LegadoRequestSpec.parse(template: urlStr, baseUrl: baseUrl, defaultHeadersJson: legado?.header, source: legado)
                 let html: String
                 let finalURL: URL
                 do {
@@ -228,13 +234,13 @@ final class SourceContentService: @unchecked Sendable {
                     var visitedPages: Set<String> = [finalURL.absoluteString]
 
                     for _ in 0..<10 {
-                        guard let nextHref = try? LegadoRuleEngine.evalString(rule: nextRule, content: currentHTML, baseUrl: currentFinal.absoluteString),
+                        guard let nextHref = try? LegadoRuleEngine.evalString(rule: nextRule, content: currentHTML, baseUrl: currentFinal.absoluteString, source: legado),
                               !nextHref.isEmpty else { break }
                         let resolvedNext = LegadoRequestSpec.resolveURL(nextHref, baseUrl: currentFinal.absoluteString)
                         guard !visitedPages.contains(resolvedNext) else { break }
                         visitedPages.insert(resolvedNext)
 
-                        let nextSpec = LegadoRequestSpec.parse(template: resolvedNext, baseUrl: baseUrl, defaultHeadersJson: legado?.header)
+                        let nextSpec = LegadoRequestSpec.parse(template: resolvedNext, baseUrl: baseUrl, defaultHeadersJson: legado?.header, source: legado)
                         guard let (nextHTML, nextFinal) = try? await load(spec: nextSpec, preferWebView: preferWebView || nextSpec.webView, highPriority: false) else {
                             break
                         }
@@ -251,11 +257,12 @@ final class SourceContentService: @unchecked Sendable {
                     }
                 }
 
-                if extracted.count > chapters.count {
+                let isExplicitRuleToc = (explicitRuleTocUrl != nil && urlStr == explicitRuleTocUrl)
+                if !extracted.isEmpty && (extracted.count > chapters.count || (isExplicitRuleToc && extracted.count >= chapters.count)) {
                     chapters = extracted
                     metadata.tocUrl = finalURL.absoluteString
                 }
-                if chapters.count >= 25 {
+                if chapters.count >= 25 || (isExplicitRuleToc && !extracted.isEmpty) {
                     break
                 }
             }
