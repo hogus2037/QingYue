@@ -182,6 +182,34 @@ struct BookshelfView: View {
         container.openReader(book: book)
     }
 
+    /// Line 2 of a bookshelf row in 起点 style: "作者 —— 阅读至 章节名".
+    private func readingLineText(_ item: BookshelfItem) -> String {
+        let authorName = item.book.author?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let readingTitle = item.progress?.chapterTitle.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !authorName.isEmpty && !readingTitle.isEmpty {
+            return "\(display(authorName)) —— 阅读至 \(display(readingTitle))"
+        }
+        if !authorName.isEmpty { return display(authorName) }
+        if !readingTitle.isEmpty { return "阅读至 \(display(readingTitle))" }
+        return ""
+    }
+
+    /// Compact relative time in 起点 style: 刚刚 / 12分钟前 / 3小时前 / 2天前 / 1个月前 / 1年前.
+    private func relativeTimeText(_ timestamp: Double?) -> String {
+        guard let timestamp, timestamp > 0 else { return "" }
+        let seconds = max(0, Date().timeIntervalSince1970 - timestamp)
+        if seconds < 60 { return "刚刚" }
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return "\(minutes)分钟前" }
+        let hours = Int(seconds / 3600)
+        if hours < 24 { return "\(hours)小时前" }
+        let days = Int(seconds / 86400)
+        if days < 30 { return "\(days)天前" }
+        let months = days / 30
+        if months < 12 { return "\(months)个月前" }
+        return "\(months / 12)年前"
+    }
+
     private func bookshelfListRow(_ item: BookshelfItem) -> some View {
         let newCount = newChapterCounts[item.book.id] ?? 0
         let unread = item.unreadChapters
@@ -249,34 +277,23 @@ struct BookshelfView: View {
                         }
                     }
 
-                    // Line 2: 作者
-                    if let author = item.book.author, !author.isEmpty {
-                        Text(display(author))
+                    // Line 2: 作者 —— 阅读至 章节名（起点风格）
+                    let readingLine = readingLineText(item)
+                    if !readingLine.isEmpty {
+                        Text(readingLine)
                             .font(.system(size: 13))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
 
-                    // Line 3: 最新章（有更新时红字）
+                    // Line 3: 更新时间（x天前）· 最新章节
                     if let latest = item.book.latestChapterTitle, !latest.isEmpty {
-                        Text("最新：\(display(latest))")
+                        let relative = relativeTimeText(item.book.latestChapterAt)
+                        let line3 = relative.isEmpty ? "最新：\(display(latest))" : "更新 \(relative) · \(display(latest))"
+                        Text(line3)
                             .font(.system(size: 13))
                             .foregroundStyle(newCount > 0 ? Color(red: 0.84, green: 0.24, blue: 0.22) : .secondary)
                             .lineLimit(1)
-                    }
-
-                    // Line 4: 读到（纯文字 + 百分比，不做进度条）
-                    if let progress = item.progress, !progress.chapterTitle.isEmpty {
-                        HStack(spacing: 6) {
-                            Text("读到：\(display(progress.chapterTitle))")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text("\(Int((progress.chapterPercent * 100).rounded()))%")
-                                .font(.system(size: 13).monospacedDigit())
-                                .foregroundStyle(.tertiary)
-                        }
                     }
                 }
 

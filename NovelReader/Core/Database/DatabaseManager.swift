@@ -131,6 +131,14 @@ final class DatabaseManager: @unchecked Sendable {
             }
         }
 
+        migrator.registerMigration("v2_book_latest_chapter_at") { db in
+            try db.alter(table: "books") { t in
+                t.add(column: "latest_chapter_at", .double)
+            }
+            // Backfill existing books with their last known row-touch time so the shelf has something to show.
+            try db.execute(sql: "UPDATE books SET latest_chapter_at = updated_at WHERE latest_chapter_at IS NULL")
+        }
+
         return migrator
     }
 }

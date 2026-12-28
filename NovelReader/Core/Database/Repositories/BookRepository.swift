@@ -140,7 +140,10 @@ final class BookRepository: @unchecked Sendable {
             if let author, !author.isEmpty, (book.author ?? "").isEmpty { book.author = author }
             if let coverUrl, !coverUrl.isEmpty, (book.coverUrl ?? "").isEmpty { book.coverUrl = coverUrl }
             if let intro, !intro.isEmpty, (book.intro ?? "").isEmpty { book.intro = intro }
-            if let latestChapterTitle, !latestChapterTitle.isEmpty { book.latestChapterTitle = latestChapterTitle }
+            if let latestChapterTitle, !latestChapterTitle.isEmpty {
+                book.latestChapterTitle = latestChapterTitle
+                book.latestChapterAt = now
+            }
             book.lastReadAt = now
             book.updatedAt = now
             try book.update(db)
@@ -222,10 +225,23 @@ final class BookRepository: @unchecked Sendable {
             } else {
                 try chapter.insert(db)
                 let count = try ChapterRecord.filter(Column("book_id") == chapter.bookId).fetchCount(db)
-                try db.execute(
-                    sql: "UPDATE books SET total_chapters = MAX(total_chapters, ?), latest_chapter_title = ?, updated_at = ? WHERE id = ?",
-                    arguments: [count, chapter.title, Date().timeIntervalSince1970, chapter.bookId]
+                let now = Date().timeIntervalSince1970
+                let oldLatest = try String.fetchOne(
+                    db,
+                    sql: "SELECT latest_chapter_title FROM books WHERE id = ?",
+                    arguments: [chapter.bookId]
                 )
+                if (oldLatest ?? "") != chapter.title {
+                    try db.execute(
+                        sql: "UPDATE books SET total_chapters = MAX(total_chapters, ?), latest_chapter_title = ?, updated_at = ?, latest_chapter_at = ? WHERE id = ?",
+                        arguments: [count, chapter.title, now, now, chapter.bookId]
+                    )
+                } else {
+                    try db.execute(
+                        sql: "UPDATE books SET total_chapters = MAX(total_chapters, ?), latest_chapter_title = ?, updated_at = ? WHERE id = ?",
+                        arguments: [count, chapter.title, now, chapter.bookId]
+                    )
+                }
                 return chapter
             }
         }
@@ -292,10 +308,24 @@ final class BookRepository: @unchecked Sendable {
             }
 
             if let lastTitle = result.last?.title {
-                try db.execute(
-                    sql: "UPDATE books SET total_chapters = ?, latest_chapter_title = ?, updated_at = ? WHERE id = ?",
-                    arguments: [result.count, lastTitle, Date().timeIntervalSince1970, bookId]
+                let now = Date().timeIntervalSince1970
+                let oldLatest = try String.fetchOne(
+                    db,
+                    sql: "SELECT latest_chapter_title FROM books WHERE id = ?",
+                    arguments: [bookId]
                 )
+                if (oldLatest ?? "") != lastTitle {
+                    // Newest chapter changed → stamp the "更新时间" shown on the bookshelf row.
+                    try db.execute(
+                        sql: "UPDATE books SET total_chapters = ?, latest_chapter_title = ?, updated_at = ?, latest_chapter_at = ? WHERE id = ?",
+                        arguments: [result.count, lastTitle, now, now, bookId]
+                    )
+                } else {
+                    try db.execute(
+                        sql: "UPDATE books SET total_chapters = ?, latest_chapter_title = ?, updated_at = ? WHERE id = ?",
+                        arguments: [result.count, lastTitle, now, bookId]
+                    )
+                }
             }
             return result
         }

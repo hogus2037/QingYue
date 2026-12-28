@@ -837,7 +837,8 @@ struct BrowserShellView: View {
                     lastReadAt: now,
                     createdAt: now,
                     updatedAt: now,
-                    deletedAt: nil
+                    deletedAt: nil,
+                    latestChapterAt: now
                 )
                 try container.bookRepo.saveBook(newBook)
                 book = newBook

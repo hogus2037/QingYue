@@ -720,7 +720,8 @@ struct SearchBooksView: View {
             lastReadAt: now,
             createdAt: now,
             updatedAt: now,
-            deletedAt: nil
+            deletedAt: nil,
+            latestChapterAt: now
         )
         try? container.bookRepo.saveBook(created)
         container.openReader(book: created, candidateSources: aggregated.variants)

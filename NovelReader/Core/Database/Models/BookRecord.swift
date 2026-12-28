@@ -20,6 +20,9 @@ struct BookRecord: Identifiable, Hashable, Codable, FetchableRecord, Persistable
     var createdAt: Double
     var updatedAt: Double
     var deletedAt: Double?
+    /// Timestamp of the last time the newest chapter changed (new chapter appeared or TOC synced to a different tail).
+    /// Mirrors what 起点 calls "更新时间" on the bookshelf row; `updatedAt` is a generic row-touch time and is bumped by reading too.
+    var latestChapterAt: Double? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -38,6 +41,7 @@ struct BookRecord: Identifiable, Hashable, Codable, FetchableRecord, Persistable
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case deletedAt = "deleted_at"
+        case latestChapterAt = "latest_chapter_at"
     }
 }
 
