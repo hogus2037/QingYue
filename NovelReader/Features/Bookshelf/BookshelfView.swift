@@ -6,30 +6,6 @@ enum BookshelfLayoutMode: String {
     case grid
 }
 
-enum BookshelfSortMode: String, CaseIterable, Identifiable {
-    case recentRead
-    case recentUpdate
-    case title
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .recentRead: return "最近阅读"
-        case .recentUpdate: return "最近更新"
-        case .title: return "书名"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .recentRead: return "clock"
-        case .recentUpdate: return "sparkles"
-        case .title: return "textformat.abc"
-        }
-    }
-}
-
 /// List/grid row highlight on press — plain ButtonStyle only dims content, a soft fill reads as "tappable".
 private struct ShelfPressStyle: ButtonStyle {
     var cornerRadius: CGFloat = 0
@@ -53,7 +29,6 @@ private struct BookshelfChallengeTarget: Identifiable {
 struct BookshelfView: View {
     @Environment(AppContainer.self) private var container
     @AppStorage("novel_reader.bookshelf_layout") private var layoutModeRaw: String = BookshelfLayoutMode.list.rawValue
-    @AppStorage("novel_reader.bookshelf_sort") private var sortModeRaw: String = BookshelfSortMode.recentRead.rawValue
     @State private var items: [BookshelfItem] = []
     @State private var totalCacheBytes: Int64 = 0
     @State private var syncingBookIds: Set<String> = []
@@ -71,26 +46,6 @@ struct BookshelfView: View {
 
     private var layoutMode: BookshelfLayoutMode {
         BookshelfLayoutMode(rawValue: layoutModeRaw) ?? .list
-    }
-
-    private var sortMode: BookshelfSortMode {
-        BookshelfSortMode(rawValue: sortModeRaw) ?? .recentRead
-    }
-
-    /// Pinned books always float to the top; the rest follow the chosen sort.
-    private var sortedItems: [BookshelfItem] {
-        guard sortMode != .recentRead else { return items }
-        return items.sorted { lhs, rhs in
-            if lhs.book.isPinned != rhs.book.isPinned { return lhs.book.isPinned }
-            switch sortMode {
-            case .recentUpdate:
-                return (lhs.book.latestChapterAt ?? 0) > (rhs.book.latestChapterAt ?? 0)
-            case .title:
-                return display(lhs.book.title) < display(rhs.book.title)
-            case .recentRead:
-                return lhs.book.lastReadAt > rhs.book.lastReadAt
-            }
-        }
     }
 
     private let gridColumns = [
@@ -148,11 +103,9 @@ struct BookshelfView: View {
                         )
                     } else {
                         ScrollView {
-                            shelfHeader
-
                             if layoutMode == .grid {
                                 LazyVGrid(columns: gridColumns, spacing: 18) {
-                                    ForEach(sortedItems) { item in
+                                    ForEach(items) { item in
                                         bookshelfGridCard(item)
                                     }
                                 }
@@ -161,7 +114,7 @@ struct BookshelfView: View {
                                 .padding(.bottom, 28)
                             } else {
                                 LazyVStack(spacing: 0) {
-                                    ForEach(sortedItems) { item in
+                                    ForEach(items) { item in
                                         bookshelfListRow(item)
                                     }
                                 }
@@ -236,42 +189,6 @@ struct BookshelfView: View {
         enableT2S ? TextCleaner.convertTraditionalToSimplified(raw) : raw
     }
 
-    /// Count on the left, sort pill on the right — gives the shelf a header without a heavy bar.
-    private var shelfHeader: some View {
-        HStack(spacing: 8) {
-            Text("\(items.count) 本")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-            Spacer()
-            Menu {
-                Picker("排序", selection: Binding(
-                    get: { sortMode },
-                    set: { sortModeRaw = $0.rawValue }
-                )) {
-                    ForEach(BookshelfSortMode.allCases) { mode in
-                        Label(mode.title, systemImage: mode.symbol).tag(mode)
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: sortMode.symbol)
-                        .font(.caption)
-                    Text(sortMode.title)
-                        .font(.caption.weight(.medium))
-                    Image(systemName: "chevron.down")
-                        .font(.caption2)
-                }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color(.secondarySystemBackground), in: Capsule())
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .padding(.bottom, 4)
-    }
-
     private func openBook(_ book: BookRecord) {
         clearUpdateBadge(for: book.id)
         container.openReader(book: book)
@@ -312,14 +229,14 @@ struct BookshelfView: View {
             Button {
                 openBook(item.book)
             } label: {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .center, spacing: 14) {
                     BookCoverThumbnail(
                         title: display(item.book.title),
                         coverUrl: item.book.coverUrl,
                         referer: item.book.bookUrl,
                         author: item.book.author.map { display($0) }
                     )
-                    .frame(width: 54, height: 72)
+                    .frame(width: 64, height: 88)
                     .overlay {
                         if syncingBookIds.contains(item.book.id) {
                             ZStack {
@@ -332,7 +249,7 @@ struct BookshelfView: View {
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
                             if item.book.isPinned {
                                 Image(systemName: "pin.fill")
