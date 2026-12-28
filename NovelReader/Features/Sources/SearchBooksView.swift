@@ -140,6 +140,7 @@ struct SearchBooksView: View {
                         title: display(book.title),
                         coverUrl: book.coverUrl,
                         referer: book.bestVariant.bookUrl,
+                        author: book.author.map { display($0) },
                         cornerRadius: 5
                     )
                     .frame(width: 48, height: 66)
