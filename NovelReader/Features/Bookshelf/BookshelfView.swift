@@ -118,33 +118,43 @@ struct BookshelfView: View {
                     } else if filteredItems.isEmpty {
                         ContentUnavailableView.search(text: shelfQuery)
                     } else {
-                        ScrollView {
+                        // List (not ScrollView): only List natively hosts pull-to-reveal search AND pull-to-refresh together.
+                        List {
                             if layoutMode == .grid {
-                                LazyVGrid(columns: gridColumns, spacing: 18) {
-                                    ForEach(filteredItems) { item in
-                                        bookshelfGridCard(item)
+                                Section {
+                                    LazyVGrid(columns: gridColumns, spacing: 18) {
+                                        ForEach(filteredItems) { item in
+                                            bookshelfGridCard(item)
+                                        }
                                     }
+                                    .padding(.horizontal, 16)
+                                    .padding(.top, 6)
+                                    .padding(.bottom, 28)
                                 }
-                                .padding(.horizontal, 16)
-                                .padding(.top, 6)
-                                .padding(.bottom, 28)
+                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
                             } else {
-                                LazyVStack(spacing: 0) {
-                                    ForEach(filteredItems) { item in
-                                        bookshelfListRow(item)
-                                    }
+                                ForEach(filteredItems) { item in
+                                    bookshelfListRow(item)
+                                        .listRowSeparator(.hidden)
+                                        .listRowInsets(EdgeInsets())
+                                        .listRowBackground(Color.clear)
                                 }
-                                .padding(.bottom, 24)
                             }
 
                             if totalCacheBytes > 0 {
                                 Text("共 \(items.count) 本书 · 本地缓存 \(ByteCountFormatter.string(fromByteCount: totalCacheBytes, countStyle: .file))")
                                     .font(.caption)
                                     .foregroundStyle(.tertiary)
-                                    .padding(.bottom, 20)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                                    .listRowInsets(EdgeInsets())
+                                    .listRowSeparator(.hidden)
+                                    .listRowBackground(Color.clear)
                             }
                         }
-                        .background(Color(.systemBackground))
+                        .listStyle(.plain)
                         .refreshable {
                             await enrichAllMissingMetadata(force: true, showSummary: true)
                         }
