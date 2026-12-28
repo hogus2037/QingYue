@@ -240,9 +240,13 @@ struct SourcesView: View {
                     }
                 }
                 .listStyle(.insetGrouped)
-                // 必须挂在 List 上：外层 VStack 里还有横向 chips ScrollView，
-                // searchable 挂在外层会把下拉揭示手势绑到那个横向 ScrollView 上，搜索栏就永远出不来。
-                .searchable(text: $searchText, prompt: "搜索书源名、分组或网址")
+                // 常驻搜索栏：本页 List 嵌在 VStack 里且上方有横向 chips ScrollView，
+                // 下拉揭示手势在这种嵌套结构里不可靠（实测出不来），改为 drawer 常显。
+                .searchable(
+                    text: $searchText,
+                    placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "搜索书源名、分组或网址"
+                )
 
                 // Multi-select bottom action bar
                 if isSelecting {
