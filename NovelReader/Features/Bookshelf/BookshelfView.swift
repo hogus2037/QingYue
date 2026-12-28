@@ -222,6 +222,17 @@ struct BookshelfView: View {
                         referer: item.book.bookUrl
                     )
                     .frame(width: 54, height: 72)
+                    .overlay {
+                        if syncingBookIds.contains(item.book.id) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.black.opacity(0.35))
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(.white)
+                            }
+                        }
+                    }
 
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -254,12 +265,12 @@ struct BookshelfView: View {
                                 .lineLimit(1)
                         }
 
-                        // Line 3: 4月前 · 第74章 赤锋
+                        // Line 3: 4月前 · 第74章 赤锋（比第二行更弱一档，形成层次）
                         if let latest = item.book.latestChapterTitle, !latest.isEmpty {
                             let relative = relativeTimeText(item.book.latestChapterAt)
                             Text(relative.isEmpty ? display(latest) : "\(relative) · \(display(latest))")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary.opacity(0.8))
                                 .lineLimit(1)
                         }
                     }
@@ -293,8 +304,6 @@ struct BookshelfView: View {
 
     private func bookshelfGridCard(_ item: BookshelfItem) -> some View {
         let newCount = newChapterCounts[item.book.id] ?? 0
-        let unread = item.unreadChapters
-        let isFinished = item.progress != nil && item.effectiveTotalChapters > 1 && unread == 0
 
         return Button {
             openBook(item.book)
@@ -307,42 +316,28 @@ struct BookshelfView: View {
                         referer: item.book.bookUrl
                     )
                     .aspectRatio(3.0 / 4.1, contentMode: .fit)
+                    .overlay {
+                        if syncingBookIds.contains(item.book.id) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.black.opacity(0.35))
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(.white)
+                            }
+                        }
+                    }
 
+                    // 与列表一致：只用红点表示有更新，不再堆各种胶囊
                     if newCount > 0 {
-                        Text("+\(newCount)")
-                            .font(.system(size: 10.5, weight: .bold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
-                            .background(Color(red: 0.86, green: 0.22, blue: 0.20), in: Capsule())
-                            .padding(6)
-                    } else if isFinished {
-                        Text("已读完")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
-                            .background(Color.green.opacity(0.8), in: Capsule())
-                            .padding(6)
-                    } else if item.progress != nil && unread > 0 {
-                        Text("未读\(unread)")
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
-                            .background(Color.black.opacity(0.6), in: Capsule())
-                            .padding(6)
-                    } else if let progress = item.progress {
-                        Text("\(Int((progress.chapterPercent * 100).rounded()))%")
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
-                            .background(Color.black.opacity(0.55), in: Capsule())
-                            .padding(6)
+                        Circle()
+                            .fill(Color(red: 0.86, green: 0.22, blue: 0.20))
+                            .frame(width: 9, height: 9)
+                            .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                            .padding(7)
                     } else if item.book.isPinned {
                         Image(systemName: "pin.fill")
-                            .font(.system(size: 10))
+                            .font(.system(size: 9))
                             .foregroundStyle(.white)
                             .padding(5)
                             .background(Color(red: 0.84, green: 0.24, blue: 0.22), in: Circle())
@@ -639,45 +634,5 @@ struct BookshelfView: View {
     }
 }
 
-private struct BookCoverThumbnail: View {
-    let title: String
-    let coverUrl: String?
-    let referer: String?
-
-    @State private var uiImage: UIImage?
-
-    var body: some View {
-        Color.clear
-            .overlay {
-                if let uiImage {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    ZStack {
-                        Color(.systemGray6)
-                        Text("暂无封面")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(Color.black.opacity(0.08), lineWidth: 0.5)
-            )
-            .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
-            .task(id: coverUrl) {
-                guard let coverUrl, !coverUrl.isEmpty else {
-                    uiImage = nil
-                    return
-                }
-                if let sync = CoverImageCache.shared.cachedImageSync(for: coverUrl) {
-                    uiImage = sync
-                    return
-                }
-                uiImage = await CoverImageCache.shared.loadImage(urlString: coverUrl, referer: referer)
-            }
-    }
-}
+// BookCoverThumbnail / GeneratedBookCover live in Features/Shared/BookCoverArt.swift
+// so the bookshelf and the search results render covers identically.

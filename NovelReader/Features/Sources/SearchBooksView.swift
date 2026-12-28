@@ -136,10 +136,11 @@ struct SearchBooksView: View {
 
             ForEach(aggregatedBooks) { book in
                 HStack(alignment: .top, spacing: 12) {
-                    SearchCoverThumbnail(
+                    BookCoverThumbnail(
                         title: display(book.title),
                         coverUrl: book.coverUrl,
-                        referer: book.bestVariant.bookUrl
+                        referer: book.bestVariant.bookUrl,
+                        cornerRadius: 5
                     )
                     .frame(width: 48, height: 66)
 
@@ -728,58 +729,4 @@ struct SearchBooksView: View {
     }
 }
 
-private struct SearchCoverThumbnail: View {
-    let title: String
-    let coverUrl: String?
-    let referer: String?
-
-    @State private var uiImage: UIImage?
-
-    var body: some View {
-        Group {
-            if let uiImage {
-                Image(uiImage: uiImage)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.94, green: 0.90, blue: 0.84),
-                            Color(red: 0.87, green: 0.81, blue: 0.72)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    HStack(spacing: 0) {
-                        Rectangle()
-                            .fill(Color.black.opacity(0.08))
-                            .frame(width: 3)
-                        Spacer()
-                    }
-                    Text(String(title.prefix(4)))
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.34, green: 0.27, blue: 0.20))
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 5)
-                }
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 0.5)
-        )
-        .task(id: coverUrl) {
-            guard let coverUrl, !coverUrl.isEmpty else {
-                uiImage = nil
-                return
-            }
-            if let sync = CoverImageCache.shared.cachedImageSync(for: coverUrl) {
-                uiImage = sync
-                return
-            }
-            uiImage = await CoverImageCache.shared.loadImage(urlString: coverUrl, referer: referer)
-        }
-    }
-}
+// Covers are rendered by the shared BookCoverThumbnail (Features/Shared/BookCoverArt.swift).

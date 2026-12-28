@@ -166,7 +166,7 @@
 				};
 			};
 			buildConfigurationList = A10000082F00000100000001 /* Build configuration list for PBXProject "NovelReader" */;
-			developmentRegion = zh-Hans;
+			developmentRegion = "zh-Hans";
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
@@ -176,7 +176,7 @@
 			mainGroup = A10000062F00000100000001;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				A10000302F00000100000001 /* XCRemoteSwiftPackageReference "GRDB.swift" */,
+				A10000302F00000100000001 /* XCRemoteSwiftPackageReference "GRDB" */,
 				A10000312F00000100000001 /* XCRemoteSwiftPackageReference "SwiftSoup" */,
 				A10000322F00000100000001 /* XCRemoteSwiftPackageReference "LegadoKit" */,
 			);
@@ -487,7 +487,7 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		A10000302F00000100000001 /* XCRemoteSwiftPackageReference "GRDB.swift" */ = {
+		A10000302F00000100000001 /* XCRemoteSwiftPackageReference "GRDB" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/groue/GRDB.swift";
 			requirement = {
@@ -516,7 +516,7 @@
 /* Begin XCSwiftPackageProductDependency section */
 		A10000022F00000100000001 /* GRDB */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = A10000302F00000100000001 /* XCRemoteSwiftPackageReference "GRDB.swift" */;
+			package = A10000302F00000100000001 /* XCRemoteSwiftPackageReference "GRDB" */;
 			productName = GRDB;
 		};
 		A10000042F00000100000001 /* SwiftSoup */ = {

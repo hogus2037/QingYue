@@ -11,6 +11,7 @@ final class CoverImageCache: @unchecked Sendable {
     private let cacheDir: URL
     private let fileManager = FileManager.default
     private var inFlightTasks: [String: Task<UIImage?, Never>] = [:]
+    private var placeholderVerdicts: [String: Bool] = [:]
     private let lock = NSLock()
 
     private init() {
@@ -113,6 +114,66 @@ final class CoverImageCache: @unchecked Sendable {
             let domain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
             return host == domain || host.hasSuffix("." + domain)
         }
+    }
+
+    // MARK: - Placeholder cover detection
+
+    /// Site assets that are obviously a generic "no cover" picture (skip downloading them at all).
+    static func looksLikePlaceholderURL(_ urlString: String) -> Bool {
+        let lower = urlString.lowercased()
+        let markers = [
+            "nocover", "no_cover", "no-cover", "nopic", "no_pic", "no-pic",
+            "noimg", "no_img", "nobook", "default_cover", "defaultcover",
+            "placeholder", "none.jpg", "none.png", "none.gif", "none.webp"
+        ]
+        return markers.contains { lower.contains($0) }
+    }
+
+    /// Detects near-blank / uniform "暂无封面" pictures so the UI can draw a generated cover instead.
+    /// Result is memoized per URL because the analysis touches pixels.
+    func isPlaceholderImage(_ image: UIImage, key: String) -> Bool {
+        if let cached = lock.withLock({ placeholderVerdicts[key] }) { return cached }
+        let verdict = Self.analyzeIsBlank(image)
+        lock.withLock { placeholderVerdicts[key] = verdict }
+        return verdict
+    }
+
+    private static func analyzeIsBlank(_ image: UIImage) -> Bool {
+        let side = 24
+        guard let cgImage = image.cgImage else { return false }
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: side * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        ctx.interpolationQuality = .low
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+
+        var sum = 0.0
+        var sumSq = 0.0
+        let count = Double(side * side)
+        for i in 0..<(side * side) {
+            let r = Double(pixels[i * 4])
+            let g = Double(pixels[i * 4 + 1])
+            let b = Double(pixels[i * 4 + 2])
+            let luma = 0.299 * r + 0.587 * g + 0.114 * b
+            sum += luma
+            sumSq += luma * luma
+        }
+        let mean = sum / count
+        let variance = max(0, sumSq / count - mean * mean)
+        let stdDev = variance.squareRoot()
+
+        // Almost no detail at all, or a bright blank card with a faint watermark.
+        if stdDev < 6 { return true }
+        if mean > 225 && stdDev < 22 { return true }
+        return false
     }
 
     private func saveToCache(data: Data, image: UIImage, key: String) {
