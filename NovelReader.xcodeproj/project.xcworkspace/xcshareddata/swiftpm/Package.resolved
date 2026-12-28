@@ -1,0 +1,33 @@
+{
+  "originHash" : "0808b91081f31657a0b6fc13ecc09b78a4a7fbd30fdf60ce3ae8b29369c926b7",
+  "pins" : [
+    {
+      "identity" : "grdb.swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/groue/GRDB.swift",
+      "state" : {
+        "revision" : "92a554cd0d5e8d67cb18993c6054e73fe42c066c",
+        "version" : "7.12.0"
+      }
+    },
+    {
+      "identity" : "legadokit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/hogus2037/LegadoKit.git",
+      "state" : {
+        "revision" : "3542f5354c2463808cba879e5c8efa2d6f655afd",
+        "version" : "0.1.0"
+      }
+    },
+    {
+      "identity" : "swiftsoup",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/scinfu/SwiftSoup.git",
+      "state" : {
+        "revision" : "18b80329749eca5ea29fc50211dca5c7eff5bfec",
+        "version" : "2.13.9"
+      }
+    }
+  ],
+  "version" : 3
+}

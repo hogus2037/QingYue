@@ -1,0 +1,67 @@
+import Foundation
+import GRDB
+
+struct BookRecord: Identifiable, Hashable, Codable, FetchableRecord, PersistableRecord, Sendable {
+    static let databaseTableName = "books"
+
+    var id: String
+    var sourceId: String
+    var bookUrl: String
+    var tocUrl: String?
+    var title: String
+    var author: String?
+    var coverUrl: String?
+    var intro: String?
+    var inBookshelf: Bool
+    var isPinned: Bool
+    var totalChapters: Int
+    var latestChapterTitle: String?
+    var lastReadAt: Double
+    var createdAt: Double
+    var updatedAt: Double
+    var deletedAt: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case sourceId = "source_id"
+        case bookUrl = "book_url"
+        case tocUrl = "toc_url"
+        case title
+        case author
+        case coverUrl = "cover_url"
+        case intro
+        case inBookshelf = "in_bookshelf"
+        case isPinned = "is_pinned"
+        case totalChapters = "total_chapters"
+        case latestChapterTitle = "latest_chapter_title"
+        case lastReadAt = "last_read_at"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+        case deletedAt = "deleted_at"
+    }
+}
+
+struct BookshelfItem: Identifiable, Hashable, Sendable {
+    var book: BookRecord
+    var progress: ReadingProgressRecord?
+    var chapterCount: Int = 0
+    var currentChapterIndex: Int? = nil
+    var cachedChapters: Int
+    var cacheBytes: Int64
+
+    var id: String { book.id }
+
+    var effectiveTotalChapters: Int {
+        max(chapterCount, book.totalChapters)
+    }
+
+    /// Remaining unread chapters after the user's current chapter position.
+    var unreadChapters: Int {
+        let total = effectiveTotalChapters
+        guard total > 0 else { return 0 }
+        if let idx = currentChapterIndex {
+            return max(0, total - 1 - idx)
+        }
+        return total
+    }
+}

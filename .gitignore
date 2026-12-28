@@ -1,0 +1,13 @@
+.DS_Store
+xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+build/
+DerivedData/
+.derivedData*/
+*.hmap
+*.ipa
+*.dSYM
+Config/Local.xcconfig.zip
+*.dSYM
+Config/Local.xcconfig

@@ -1,0 +1,6 @@
+// Default open-source signing settings (no personal Team ID committed).
+// Create `Config/Local.xcconfig` (gitignored) from `Local.xcconfig.example` to set your own Apple Developer Team & Bundle ID.
+DEVELOPMENT_TEAM =
+QINGYUE_BUNDLE_ID = com.example.QingYue
+
+#include? "Local.xcconfig"
