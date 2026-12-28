@@ -67,6 +67,9 @@ enum SearchSortMode: String, CaseIterable, Identifiable {
 }
 
 struct SearchBooksView: View {
+    /// Pre-filled keyword when pushed from another page's search bar (submit = cross-source search).
+    var initialQuery: String = ""
+
     @Environment(AppContainer.self) private var container
     @AppStorage("novel_reader.search_sort") private var sortModeRaw: String = SearchSortMode.relevance.rawValue
     @State private var history: [String] = SearchBooksView.loadHistory()
@@ -313,6 +316,10 @@ struct SearchBooksView: View {
         }
         .onAppear {
             enableT2S = TypographyConfig.load().enableT2S
+            if !initialQuery.isEmpty && query.isEmpty {
+                query = initialQuery
+                startSearch()
+            }
         }
         .onDisappear {
             stopSearch()

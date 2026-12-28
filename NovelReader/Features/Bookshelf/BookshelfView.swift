@@ -31,6 +31,8 @@ struct BookshelfView: View {
     @AppStorage("novel_reader.bookshelf_layout") private var layoutModeRaw: String = BookshelfLayoutMode.list.rawValue
     @State private var items: [BookshelfItem] = []
     @State private var shelfQuery = ""
+    @State private var showCrossSearch = false
+    @State private var crossQuery = ""
     @State private var totalCacheBytes: Int64 = 0
     @State private var syncingBookIds: Set<String> = []
     @State private var enableT2S = TypographyConfig.load().enableT2S
@@ -150,8 +152,17 @@ struct BookshelfView: View {
                 }
             }
             .navigationTitle("书架")
-            // 系统下拉搜索：书架内按书名/作者过滤；跨书源搜书仍在「书源」页入口
-            .searchable(text: $shelfQuery, prompt: "搜索书名或作者")
+            // 系统下拉搜索：输入时过滤书架，回车带着词进跨源搜书（Legado 同款双逻辑）
+            .searchable(text: $shelfQuery, prompt: "搜索书架 · 回车跨源搜书")
+            .onSubmit(of: .search) {
+                let keyword = shelfQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !keyword.isEmpty else { return }
+                crossQuery = keyword
+                showCrossSearch = true
+            }
+            .navigationDestination(isPresented: $showCrossSearch) {
+                SearchBooksView(initialQuery: crossQuery)
+            }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if !syncingBookIds.isEmpty {

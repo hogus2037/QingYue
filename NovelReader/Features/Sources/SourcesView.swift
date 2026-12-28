@@ -182,45 +182,6 @@ struct SourcesView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // Compact quick-entry pills (replaces tall 2-row list section)
-                if !isSelecting && searchText.isEmpty {
-                    HStack(spacing: 10) {
-                        NavigationLink {
-                            SearchBooksView()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "magnifyingglass")
-                                    .font(.caption.weight(.semibold))
-                                Text("跨书源搜书")
-                                    .font(.footnote.weight(.medium))
-                            }
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-
-                        NavigationLink {
-                            ReplaceRulesView()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "wand.and.stars")
-                                    .font(.caption.weight(.semibold))
-                                Text("净化替换规则")
-                                    .font(.footnote.weight(.medium))
-                            }
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 6)
-                    .background(Color(.systemGroupedBackground))
-                }
-
                 // Top filter & sort chips bar
                 filterBar
 
@@ -311,6 +272,12 @@ struct SourcesView: View {
                     .disabled(!isBatchTesting && filteredSources.isEmpty)
 
                     Menu {
+                        NavigationLink {
+                            ReplaceRulesView()
+                        } label: {
+                            Label("净化替换规则", systemImage: "wand.and.stars")
+                        }
+
                         Button {
                             showTestKeywordAlert = true
                         } label: {
