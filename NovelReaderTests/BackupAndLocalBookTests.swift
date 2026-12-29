@@ -1,3 +1,5 @@
+import PDFKit
+import UIKit
 import XCTest
 @testable import NovelReader
 
@@ -282,5 +284,36 @@ final class BackupAndLocalBookTests: XCTestCase {
         XCTAssertEqual(chapters.map(\.title), ["第一回 暮雨长安", "第二回 曲江夜话"])
         let body2 = try bookRepo.loadChapterBody(chapterId: chapters[1].id)
         XCTAssertTrue(body2?.contains("曲江池畔灯影摇曳") == true)
+    }
+
+    func testLocalPDFImportAndAssetCleanup() throws {
+        let db = try DatabaseManager.makeInMemory()
+        let bookRepo = BookRepository(database: db)
+
+        let pageRect = CGRect(x: 0, y: 0, width: 320, height: 480)
+        let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
+        let pdfData = renderer.pdfData { ctx in
+            ctx.beginPage()
+            let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 16)]
+            ("第一页 测试正文内容" as NSString).draw(at: CGPoint(x: 24, y: 40), withAttributes: attrs)
+            ctx.beginPage()
+            ("第二页 后续段落" as NSString).draw(at: CGPoint(x: 24, y: 40), withAttributes: attrs)
+        }
+
+        let book = try LocalBookImporter.importData(pdfData, filename: "PDF样书.pdf", bookRepo: bookRepo)
+        defer { LocalBookImporter.deleteLocalAssets(for: book) }
+
+        XCTAssertTrue(book.isLocalPDF)
+        XCTAssertEqual(book.sourceId, "local")
+        XCTAssertEqual(book.title, "PDF样书")
+        XCTAssertEqual(book.totalChapters, 2)
+        XCTAssertEqual(book.latestChapterTitle, "共 2 页")
+
+        let fileURL = try XCTUnwrap(book.localPDFFileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+        let reopened = try XCTUnwrap(PDFDocument(url: fileURL))
+        XCTAssertEqual(reopened.pageCount, 2)
+        XCTAssertTrue(reopened.page(at: 0)?.string?.contains("第一页") == true)
+        XCTAssertNotNil(book.coverUrl)
     }
 }

@@ -52,10 +52,16 @@ struct RootTabView: View {
             if dark != prefersDark { prefersDark = dark }
         }
         .fullScreenCover(item: $container.activeReaderTarget) { target in
-            ReaderContainerView(
-                book: target.book,
-                initialChapterId: target.initialChapterId
-            )
+            Group {
+                if target.book.isLocalPDF {
+                    PDFBookReaderView(book: target.book)
+                } else {
+                    ReaderContainerView(
+                        book: target.book,
+                        initialChapterId: target.initialChapterId
+                    )
+                }
+            }
             .environment(container)
         }
     }

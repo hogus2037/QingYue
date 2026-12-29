@@ -1,5 +1,7 @@
 import CryptoKit
 import Foundation
+import PDFKit
+import UIKit
 
 struct ParsedLocalBook: Sendable {
     var title: String
@@ -14,15 +16,18 @@ enum LocalBookImportError: LocalizedError {
     case unsupportedFormat(String)
     case emptyContent
     case invalidEPUB(String)
+    case invalidPDF(String)
 
     var errorDescription: String? {
         switch self {
         case .unsupportedFormat(let ext):
-            return "暂不支持 .\(ext) 格式，目前支持导入 TXT 和 EPUB 电子书"
+            return "暂不支持 .\(ext) 格式，目前支持导入 TXT、EPUB 和 PDF 电子书"
         case .emptyContent:
             return "文件内容为空，未能解析出正文"
         case .invalidEPUB(let reason):
             return "EPUB 解析失败：\(reason)"
+        case .invalidPDF(let reason):
+            return "PDF 解析失败：\(reason)"
         }
     }
 }
@@ -40,6 +45,9 @@ enum LocalBookImporter {
 
     static func importData(_ data: Data, filename: String, bookRepo: BookRepository) throws -> BookRecord {
         let ext = URL(fileURLWithPath: filename).pathExtension.lowercased()
+        if ext == "pdf" {
+            return try importPDF(data: data, filename: filename, bookRepo: bookRepo)
+        }
         let parsed: ParsedLocalBook
         switch ext {
         case "txt", "text", "":
@@ -89,6 +97,91 @@ enum LocalBookImporter {
         )
 
         return try bookRepo.importLocalBook(book: book, chapters: parsed.chapters)
+    }
+
+    // MARK: - PDF Import
+
+    static func importPDF(data: Data, filename: String, bookRepo: BookRepository) throws -> BookRecord {
+        guard let document = PDFDocument(data: data) else {
+            throw LocalBookImportError.invalidPDF("无法打开该 PDF 文件或文件已损坏")
+        }
+        if document.isLocked && !document.unlock(withPassword: "") {
+            throw LocalBookImportError.invalidPDF("该 PDF 已加密，暂不支持受密码保护的文件")
+        }
+        let pageCount = document.pageCount
+        guard pageCount > 0 else {
+            throw LocalBookImportError.invalidPDF("PDF 页数为 0")
+        }
+
+        let digest = SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()
+        let bookId = "local:pdf:\(digest)"
+        let pdfFilename = "\(digest).pdf"
+        try saveLocalPDF(data: data, filename: pdfFilename)
+
+        let attrs = document.documentAttributes ?? [:]
+        let metaTitle = (attrs[PDFDocumentAttribute.titleAttribute] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackTitle = URL(fileURLWithPath: filename).deletingPathExtension().lastPathComponent
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = (metaTitle?.isEmpty == false) ? metaTitle! : (fallbackTitle.isEmpty ? "本地 PDF" : fallbackTitle)
+
+        let metaAuthor = (attrs[PDFDocumentAttribute.authorAttribute] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let author = (metaAuthor?.isEmpty == false) ? metaAuthor! : "本地 PDF"
+
+        var coverURLString: String?
+        if let firstPage = document.page(at: 0) {
+            let thumb = firstPage.thumbnail(of: CGSize(width: 480, height: 660), for: .cropBox)
+            if let jpegData = thumb.jpegData(compressionQuality: 0.85), !jpegData.isEmpty {
+                coverURLString = saveLocalCover(data: jpegData, bookId: "pdf_\(digest)", fileExtension: "jpg")
+            }
+        }
+
+        let now = Date().timeIntervalSince1970
+        let existing = try? bookRepo.fetchBook(id: bookId)
+        let book = BookRecord(
+            id: bookId,
+            sourceId: "local",
+            bookUrl: "local://pdf/\(pdfFilename)",
+            tocUrl: nil,
+            title: title,
+            author: author,
+            coverUrl: coverURLString ?? existing?.coverUrl,
+            intro: "本地 PDF 文档（共 \(pageCount) 页）",
+            inBookshelf: true,
+            isPinned: existing?.isPinned ?? false,
+            totalChapters: pageCount,
+            latestChapterTitle: "共 \(pageCount) 页",
+            lastReadAt: now,
+            createdAt: existing?.createdAt ?? now,
+            updatedAt: now,
+            deletedAt: nil,
+            latestChapterAt: now
+        )
+        try bookRepo.saveBook(book)
+        return book
+    }
+
+    /// Removes sandbox PDF and local cover files when deleting a local book from the bookshelf.
+    static func deleteLocalAssets(for book: BookRecord) {
+        let fm = FileManager.default
+        if let pdfURL = book.localPDFFileURL {
+            try? fm.removeItem(at: pdfURL)
+        }
+        if let cover = book.coverUrl, cover.hasPrefix("file://"), let coverURL = URL(string: cover) {
+            try? fm.removeItem(at: coverURL)
+        }
+    }
+
+    private static func saveLocalPDF(data: Data, filename: String) throws {
+        let fm = FileManager.default
+        guard let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            throw LocalBookImportError.invalidPDF("无法访问应用本地存储目录")
+        }
+        let dir = appSupport.appendingPathComponent("NovelReader/LocalPDFs", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let target = dir.appendingPathComponent(filename)
+        try data.write(to: target, options: .atomic)
     }
 
     // MARK: - TXT Parsing

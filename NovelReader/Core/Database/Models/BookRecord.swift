@@ -43,6 +43,23 @@ struct BookRecord: Identifiable, Hashable, Codable, FetchableRecord, Persistable
         case deletedAt = "deleted_at"
         case latestChapterAt = "latest_chapter_at"
     }
+
+    var isLocalPDF: Bool {
+        sourceId == "local" && bookUrl.hasPrefix("local://pdf/")
+    }
+
+    /// Resolves the sandbox file URL for an imported local PDF (`local://pdf/<filename>`).
+    var localPDFFileURL: URL? {
+        guard isLocalPDF else { return nil }
+        let filename = String(bookUrl.dropFirst("local://pdf/".count))
+        guard !filename.isEmpty,
+              let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return appSupport
+            .appendingPathComponent("NovelReader/LocalPDFs", isDirectory: true)
+            .appendingPathComponent(filename)
+    }
 }
 
 struct BookshelfItem: Identifiable, Hashable, Sendable {

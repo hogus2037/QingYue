@@ -50,7 +50,7 @@ struct BookshelfView: View {
     @State private var isImportingLocalBooks = false
 
     private static var localBookContentTypes: [UTType] {
-        var types: [UTType] = [.plainText]
+        var types: [UTType] = [.plainText, .pdf]
         if let epub = UTType(filenameExtension: "epub") {
             types.append(epub)
         } else {
@@ -132,12 +132,12 @@ struct BookshelfView: View {
                             ContentUnavailableView(
                                 "书架还是空的",
                                 systemImage: "books.vertical",
-                                description: Text("可以从「浏览器」打开小说章节、在「书源」中导入书源搜书，或直接导入本地 TXT / EPUB。")
+                                description: Text("可以从「浏览器」打开小说章节、在「书源」中导入书源搜书，或直接导入本地 TXT / EPUB / PDF。")
                             )
                             Button {
                                 showLocalBookImporter = true
                             } label: {
-                                Label("导入本地 TXT / EPUB", systemImage: "doc.badge.plus")
+                                Label("导入本地 TXT / EPUB / PDF", systemImage: "doc.badge.plus")
                                     .font(.subheadline.weight(.semibold))
                             }
                             .buttonStyle(.borderedProminent)
@@ -213,7 +213,7 @@ struct BookshelfView: View {
                         Image(systemName: "doc.badge.plus")
                     }
                     .disabled(isImportingLocalBooks)
-                    .accessibilityLabel("导入本地 TXT 或 EPUB")
+                    .accessibilityLabel("导入本地 TXT、EPUB 或 PDF")
 
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) {
@@ -515,6 +515,9 @@ struct BookshelfView: View {
         }
         Button(role: .destructive) {
             clearUpdateBadge(for: item.book.id)
+            if item.book.sourceId == "local" {
+                LocalBookImporter.deleteLocalAssets(for: item.book)
+            }
             try? container.bookRepo.deleteBook(id: item.book.id)
             reload()
         } label: {
@@ -545,7 +548,8 @@ struct BookshelfView: View {
                     isImportingLocalBooks = false
                     reload()
                     if importedBooks.count == 1, let single = importedBooks.first {
-                        showBanner("已导入《\(single.title)》（共 \(single.totalChapters) 章）", highlight: true)
+                        let unit = single.isLocalPDF ? "页" : "章"
+                        showBanner("已导入《\(single.title)》（共 \(single.totalChapters) \(unit)）", highlight: true)
                     } else if importedBooks.count > 1 {
                         showBanner("已导入 \(importedBooks.count) 本本地电子书", highlight: true)
                     } else if let lastError {
