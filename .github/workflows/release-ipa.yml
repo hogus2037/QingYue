@@ -1,0 +1,112 @@
+name: Build Unsigned IPA
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional version label for the IPA filename (defaults to short SHA)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine artifact version
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ github.event.inputs.release_tag }}" ]]; then
+            VERSION="${{ github.event.inputs.release_tag }}"
+          else
+            VERSION="main-${GITHUB_SHA::7}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "ipa_name=QingYue-${VERSION}-unsigned.ipa" >> "$GITHUB_OUTPUT"
+
+      - name: Cache SwiftPM & Release DerivedData
+        uses: actions/cache@v4
+        with:
+          path: |
+            .spm-cache
+            .derivedData-release
+          key: ios-ipa-${{ runner.os }}-${{ hashFiles('NovelReader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ hashFiles('NovelReader/**/*.swift') }}
+          restore-keys: |
+            ios-ipa-${{ runner.os }}-${{ hashFiles('NovelReader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
+            ios-ipa-${{ runner.os }}-
+
+      - name: Build unsigned Release app (iphoneos / arm64)
+        run: |
+          xcodebuild build \
+            -project NovelReader.xcodeproj \
+            -scheme NovelReader \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -clonedSourcePackagesDirPath .spm-cache \
+            -derivedDataPath .derivedData-release \
+            DEVELOPMENT_TEAM="" \
+            QINGYUE_BUNDLE_ID="com.example.QingYue" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH=".derivedData-release/Build/Products/Release-iphoneos/NovelReader.app"
+          test -d "${APP_PATH}"
+          test -f "${APP_PATH}/Info.plist"
+          test -f "${APP_PATH}/NovelReader"
+
+          STAGE_DIR="build-ipa-stage"
+          rm -rf "${STAGE_DIR}"
+          mkdir -p "${STAGE_DIR}/Payload"
+          cp -R "${APP_PATH}" "${STAGE_DIR}/Payload/NovelReader.app"
+          rm -rf "${STAGE_DIR}/Payload/NovelReader.app/_CodeSignature"
+
+          IPA_NAME="${{ steps.meta.outputs.ipa_name }}"
+          (cd "${STAGE_DIR}" && zip -qry "../${IPA_NAME}" Payload)
+
+          shasum -a 256 "${IPA_NAME}" > "${IPA_NAME}.sha256"
+          ls -lh "${IPA_NAME}" "${IPA_NAME}.sha256"
+          cat "${IPA_NAME}.sha256"
+
+      - name: Upload IPA workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.ipa_name }}
+          path: |
+            ${{ steps.meta.outputs.ipa_name }}
+            ${{ steps.meta.outputs.ipa_name }}.sha256
+          retention-days: 30
+
+      - name: Attach IPA to GitHub Release (on version tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          IPA_NAME="${{ steps.meta.outputs.ipa_name }}"
+          SHA_FILE="${IPA_NAME}.sha256"
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${IPA_NAME}" "${SHA_FILE}" --clobber
+          else
+            gh release create "${TAG}" "${IPA_NAME}" "${SHA_FILE}" \
+              --title "QingYue ${TAG}" \
+              --generate-notes
+          fi
