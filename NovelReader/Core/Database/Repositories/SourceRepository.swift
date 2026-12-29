@@ -212,6 +212,34 @@ final class SourceRepository: @unchecked Sendable {
         }
     }
 
+    struct SourceTestOutcomeUpdate: Sendable {
+        let id: String
+        let status: SourcePersistedTestStatus?
+        let latencyMs: Int?
+        let error: String?
+        let testedAt: Double?
+    }
+
+    func updateTestResult(_ update: SourceTestOutcomeUpdate) throws {
+        try updateTestResults([update])
+    }
+
+    func updateTestResults(_ updates: [SourceTestOutcomeUpdate]) throws {
+        guard !updates.isEmpty else { return }
+        try writer.write { db in
+            for u in updates {
+                try db.execute(
+                    sql: """
+                    UPDATE book_sources
+                    SET last_test_status = ?, last_test_ms = ?, last_test_error = ?, last_tested_at = ?
+                    WHERE id = ?
+                    """,
+                    arguments: [u.status?.rawValue, u.latencyMs, u.error, u.testedAt, u.id]
+                )
+            }
+        }
+    }
+
     func deleteSource(id: String) throws {
         try writer.write { db in
             _ = try BookSourceRecord.deleteOne(db, key: id)

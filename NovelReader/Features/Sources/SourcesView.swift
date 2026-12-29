@@ -1,36 +1,60 @@
+import Observation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-private enum SourceFilterTab: String, CaseIterable, Identifiable {
-    case all = "全部"
-    case enabled = "已启用"
-    case disabled = "已禁用"
-    case failed = "失效"
+// MARK: - Models & Diagnostics
 
-    var id: String { rawValue }
+enum SourceCategory: Hashable {
+    case all
+    case enabled
+    case ok
+    case challenge
+    case failed
+    case disabled
+    case group(String)
+    case ungrouped
+
+    var title: String {
+        switch self {
+        case .all: return "全部书源"
+        case .enabled: return "已启用"
+        case .ok: return "可用"
+        case .challenge: return "需验证"
+        case .failed: return "失效"
+        case .disabled: return "已禁用"
+        case .group(let name): return name
+        case .ungrouped: return "未分组"
+        }
+    }
+
+    var defaultSortMode: SourceSortMode {
+        switch self {
+        case .ok: return .testedFastest
+        default: return .defaultOrder
+        }
+    }
 }
 
-/// Network channel filter, kept out of the chip row (it is a secondary axis).
-private enum SourceChannelFilter: String, CaseIterable, Identifiable {
+enum SourceChannelFilter: String, CaseIterable, Identifiable {
     case all = "全部通道"
-    case webView = "WebView"
-    case http = "HTTP"
+    case http = "仅 HTTP"
+    case webView = "仅 WebView"
 
     var id: String { rawValue }
 }
 
-private enum SourceSortMode: String, CaseIterable, Identifiable {
+enum SourceSortMode: String, CaseIterable, Identifiable {
     case defaultOrder = "默认顺序"
-    case testedFastest = "可用与最快优先"
+    case testedFastest = "速度最快优先"
     case weightDesc = "权重从高到低"
     case nameAsc = "名称 A-Z"
 
     var id: String { rawValue }
 }
 
-/// Snapshot of a finished (or stopped) batch run, shown in a summary banner.
-private struct BatchTestSummary: Equatable {
+struct BatchTestSummary: Equatable {
+    var targetLabel: String
     var ok: Int
     var challenge: Int
     var failed: Int
@@ -38,7 +62,7 @@ private struct BatchTestSummary: Equatable {
 
 /// Appends batch-test diagnostics to Documents/batch-test.log so we can read the
 /// memory trend and the last in-flight source even if the process is killed
-/// without a crash report (which is what we are chasing).
+/// without a crash report.
 enum BatchTestDiagnostics {
     static let logFileURL: URL? = {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
@@ -74,14 +98,19 @@ enum BatchTestDiagnostics {
     }
 }
 
-private enum SourceTestResult: Equatable {
+enum SourceTestResult: Equatable {
     case testing
-    case ok(hits: Int, chapters: Int?, ms: Int)
+    case ok(hits: Int?, chapters: Int?, ms: Int)
     case challenge(URL)
     case failed(String)
 
     var isPassed: Bool {
         if case .ok = self { return true }
+        return false
+    }
+
+    var isChallenge: Bool {
+        if case .challenge = self { return true }
         return false
     }
 
@@ -94,764 +123,251 @@ private enum SourceTestResult: Equatable {
         if case .ok(_, _, let ms) = self { return ms }
         return nil
     }
-}
 
-struct SourcesView: View {
-    @Environment(AppContainer.self) private var container
-    @State private var sources: [BookSourceRecord] = []
-    @State private var searchText = ""
-    @State private var selectedFilter: SourceFilterTab = .all
-    @State private var channelFilter: SourceChannelFilter = .all
-    @State private var showFileImporter = false
-    @State private var selectedGroup: String? = nil
-    @State private var sortMode: SourceSortMode = .defaultOrder
-
-    // Multi-select & batch deletion state
-    @State private var isSelecting = false
-    @State private var selectedIds: Set<String> = []
-    @State private var confirmDeleteTitle = ""
-    @State private var confirmDeleteIds: [String] = []
-    @State private var showDeleteConfirm = false
-
-    // Single & batch testing state
-    @State private var testKeyword = "凡人"
-    @State private var testResults: [String: SourceTestResult] = [:]
-    @State private var isBatchTesting = false
-    @State private var batchCompleted = 0
-    @State private var batchTotal = 0
-    @State private var batchSummary: BatchTestSummary?
-    @State private var batchGeneration = 0
-    @State private var batchTestTask: Task<Void, Never>?
-    @State private var autoBatchStarted = false
-    @State private var activeChallenge: PendingSourceChallenge?
-    @State private var showTestKeywordAlert = false
-
-    // Import & editor sheet state
-    @State private var showImportSheet = false
-    @State private var importURLText = ""
-    @State private var importJSONText = ""
-    @State private var isImporting = false
-    @State private var importMessage: String?
-    @State private var editingSource: BookSourceRecord?
-    @State private var showCreateSourceSheet = false
-
-    private var availableGroups: [String] {
-        var set = Set<String>()
-        for src in sources {
-            if let raw = src.groupName {
-                for g in raw.components(separatedBy: CharacterSet(charactersIn: ",，;；")) {
-                    let trimmed = g.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty { set.insert(trimmed) }
-                }
-            }
+    var sortRank: Int {
+        switch self {
+        case .ok: return 0
+        case .challenge: return 1
+        case .testing: return 2
+        case .failed: return 4
         }
-        return Array(set).sorted()
     }
 
-    private var filteredSources: [BookSourceRecord] {
-        let kw = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matched = sources.filter { src in
-            // 1. Tab filter
-            switch selectedFilter {
-            case .all: break
-            case .enabled: guard src.enabled else { return false }
-            case .disabled: guard !src.enabled else { return false }
-            case .failed: guard testResults[src.id]?.isFailed == true else { return false }
-            }
-
-            // 1b. Channel filter
-            switch channelFilter {
-            case .all: break
-            case .webView: guard src.preferWebView else { return false }
-            case .http: guard !src.preferWebView else { return false }
-            }
-
-            // 2. Group filter
-            if let group = selectedGroup {
-                guard let raw = src.groupName, raw.localizedCaseInsensitiveContains(group) else {
-                    return false
-                }
-            }
-
-            // 3. Search keyword
-            if !kw.isEmpty {
-                let hit = src.name.localizedCaseInsensitiveContains(kw)
-                    || src.sourceUrl.localizedCaseInsensitiveContains(kw)
-                    || (src.groupName ?? "").localizedCaseInsensitiveContains(kw)
-                guard hit else { return false }
-            }
-            return true
+    func persistedUpdate(for id: String, testedAt: Double) -> SourceRepository.SourceTestOutcomeUpdate? {
+        switch self {
+        case .testing:
+            return nil
+        case .ok(_, _, let ms):
+            return .init(id: id, status: .ok, latencyMs: ms, error: nil, testedAt: testedAt)
+        case .challenge(let url):
+            return .init(id: id, status: .challenge, latencyMs: nil, error: url.absoluteString, testedAt: testedAt)
+        case .failed(let reason):
+            return .init(id: id, status: .failed, latencyMs: nil, error: reason, testedAt: testedAt)
         }
+    }
+}
 
-        switch sortMode {
+// MARK: - Shared Store (persists state across overview & detail navigation)
+
+@MainActor
+@Observable
+final class SourcesStore {
+    private static let testKeywordKey = "novel_reader.source_test_keyword"
+
+    var sources: [BookSourceRecord] = []
+    var replaceRuleCount: Int = 0
+    /// In-memory overlay for active `.testing` spinners, single-test chapter counts,
+    /// and live batch updates before/after SQLite flush.
+    var liveResults: [String: SourceTestResult] = [:]
+
+    var testKeyword: String {
+        didSet {
+            UserDefaults.standard.set(testKeyword, forKey: Self.testKeywordKey)
+        }
+    }
+
+    // Batch testing state
+    var isBatchTesting = false
+    var batchTargetLabel = ""
+    var batchCompleted = 0
+    var batchTotal = 0
+    var batchLivePassed = 0
+    var batchLiveFailed = 0
+    var batchSummary: BatchTestSummary?
+
+    @ObservationIgnored private var batchGeneration = 0
+    @ObservationIgnored private var batchTestTask: Task<Void, Never>?
+
+    init() {
+        let saved = UserDefaults.standard.string(forKey: Self.testKeywordKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.testKeyword = (saved?.isEmpty == false) ? saved! : "凡人"
+    }
+
+    func reload(container: AppContainer) {
+        sources = (try? container.sourceRepo.fetchAllSources()) ?? []
+        replaceRuleCount = (try? container.sourceRepo.fetchReplaceRules(enabledOnly: false).count) ?? 0
+    }
+
+    func effectiveResult(for src: BookSourceRecord) -> SourceTestResult? {
+        if let live = liveResults[src.id] {
+            return live
+        }
+        guard let status = src.persistedTestStatus else { return nil }
+        switch status {
+        case .ok:
+            return .ok(hits: nil, chapters: nil, ms: src.lastTestMs ?? 0)
+        case .challenge:
+            let raw = src.lastTestError ?? src.sourceUrl
+            let url = URL(string: raw) ?? URL(string: src.sourceUrl) ?? URL(string: "https://example.com")!
+            return .challenge(url)
+        case .failed:
+            return .failed(src.lastTestError ?? "测试失败")
+        }
+    }
+
+    func sources(in category: SourceCategory) -> [BookSourceRecord] {
+        switch category {
+        case .all:
+            return sources
+        case .enabled:
+            return sources.filter(\.enabled)
+        case .ok:
+            return sources.filter { effectiveResult(for: $0)?.isPassed == true }
+        case .challenge:
+            return sources.filter { effectiveResult(for: $0)?.isChallenge == true }
+        case .failed:
+            return sources.filter { effectiveResult(for: $0)?.isFailed == true }
+        case .disabled:
+            return sources.filter { !$0.enabled }
+        case .group(let name):
+            return sources.filter { $0.groupTags.contains(name) }
+        case .ungrouped:
+            return sources.filter { $0.groupTags.isEmpty }
+        }
+    }
+
+    func count(in category: SourceCategory) -> Int {
+        sources(in: category).count
+    }
+
+    var failedIds: [String] {
+        sources.compactMap { effectiveResult(for: $0)?.isFailed == true ? $0.id : nil }
+    }
+
+    var hasAnyTestResult: Bool {
+        sources.contains { effectiveResult(for: $0) != nil }
+    }
+
+    var groupBuckets: [(name: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for src in sources {
+            for tag in src.groupTags {
+                counts[tag, default: 0] += 1
+            }
+        }
+        return counts
+            .map { (name: $0.key, count: $0.value) }
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.name.localizedCompare(rhs.name) == .orderedAscending
+            }
+    }
+
+    var ungroupedCount: Int {
+        sources.filter { $0.groupTags.isEmpty }.count
+    }
+
+    func matchingSearch(_ query: String, within pool: [BookSourceRecord]? = nil) -> [BookSourceRecord] {
+        let base = pool ?? sources
+        let kw = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !kw.isEmpty else { return base }
+        return base.filter { src in
+            src.name.localizedCaseInsensitiveContains(kw)
+                || src.sourceUrl.localizedCaseInsensitiveContains(kw)
+                || (src.groupName ?? "").localizedCaseInsensitiveContains(kw)
+        }
+    }
+
+    func sort(_ list: [BookSourceRecord], by mode: SourceSortMode) -> [BookSourceRecord] {
+        switch mode {
         case .defaultOrder:
-            return matched
+            return list
         case .testedFastest:
-            return matched.sorted { lhs, rhs in
-                let lr = testResults[lhs.id]
-                let rr = testResults[rhs.id]
-                let lRank = sortRank(for: lr)
-                let rRank = sortRank(for: rr)
+            return list.sorted { lhs, rhs in
+                let lr = effectiveResult(for: lhs)
+                let rr = effectiveResult(for: rhs)
+                let lRank = lr?.sortRank ?? 3
+                let rRank = rr?.sortRank ?? 3
                 if lRank != rRank { return lRank < rRank }
                 if let lms = lr?.latencyMs, let rms = rr?.latencyMs, lms != rms {
                     return lms < rms
                 }
                 if lhs.weight != rhs.weight { return lhs.weight > rhs.weight }
-                return lhs.name < rhs.name
+                return lhs.name.localizedCompare(rhs.name) == .orderedAscending
             }
         case .weightDesc:
-            return matched.sorted { lhs, rhs in
+            return list.sorted { lhs, rhs in
                 if lhs.weight != rhs.weight { return lhs.weight > rhs.weight }
-                return lhs.name < rhs.name
+                return lhs.name.localizedCompare(rhs.name) == .orderedAscending
             }
         case .nameAsc:
-            return matched.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+            return list.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
         }
     }
 
-    private func sortRank(for result: SourceTestResult?) -> Int {
-        switch result {
-        case .ok: return 0
-        case .challenge: return 1
-        case .testing: return 2
-        case .none: return 3
-        case .failed: return 4
+    // MARK: - Mutations
+
+    func setEnabled(id: String, enabled: Bool, container: AppContainer) {
+        try? container.sourceRepo.setEnabled(id: id, enabled: enabled)
+        reload(container: container)
+    }
+
+    func setEnabled(ids: [String], enabled: Bool, container: AppContainer) {
+        guard !ids.isEmpty else { return }
+        try? container.sourceRepo.setEnabled(ids: ids, enabled: enabled)
+        reload(container: container)
+    }
+
+    func setPreferWebView(id: String, prefer: Bool, container: AppContainer) {
+        try? container.sourceRepo.setPreferWebView(id: id, prefer: prefer)
+        reload(container: container)
+    }
+
+    func deleteSources(ids: [String], container: AppContainer) {
+        guard !ids.isEmpty else { return }
+        try? container.sourceRepo.deleteSources(ids: ids)
+        for id in ids {
+            liveResults.removeValue(forKey: id)
         }
+        reload(container: container)
     }
 
-    private static func resultKind(_ result: SourceTestResult) -> String {
-        switch result {
-        case .ok(_, _, let ms): return "ok \(ms)ms"
-        case .challenge: return "challenge"
-        case .failed(let reason): return "fail \(reason.prefix(40))"
-        case .testing: return "testing"
-        }
+    func didEditSource(id: String, container: AppContainer) {
+        liveResults.removeValue(forKey: id)
+        reload(container: container)
     }
 
-    private var passedCount: Int {
-        testResults.values.filter(\.isPassed).count
-    }
+    // MARK: - Testing
 
-    private var failedIds: [String] {
-        sources.map(\.id).filter { testResults[$0]?.isFailed == true }
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                // 状态 chips + 右侧单一「筛选 / 排序」菜单
-                filterBar
-
-                // 批量测试：进行中显示进度，结束后显示结果汇总
-                if isBatchTesting {
-                    batchProgressBanner
-                } else if let summary = batchSummary {
-                    batchSummaryBanner(summary)
-                }
-
-                List {
-                    if filteredSources.isEmpty {
-                        ContentUnavailableView(
-                            sources.isEmpty ? "还没有导入书源" : "没有匹配的书源",
-                            systemImage: sources.isEmpty ? "square.stack.3d.up" : "line.3.horizontal.decrease.circle",
-                            description: Text(sources.isEmpty ? "点右上角 + 导入 Legado 书源链接或 JSON，或新建空白书源。" : "可以切换上方筛选条件或清空搜索关键词。")
-                        )
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                        .frame(maxWidth: .infinity, minHeight: 360)
-                    } else {
-                        ForEach(filteredSources) { src in
-                            sourceRow(src)
-                        }
-                    }
-                }
-                .listStyle(.plain)
-                // 常驻搜索栏：本页 List 嵌在 VStack 里且上方有横向 chips ScrollView，
-                // 下拉揭示手势在这种嵌套结构里不可靠（实测出不来），改为 drawer 常显。
-                .searchable(
-                    text: $searchText,
-                    placement: .navigationBarDrawer(displayMode: .always),
-                    prompt: "搜索书源名、分组或网址"
-                )
-
-                // Multi-select bottom action bar
-                if isSelecting {
-                    multiSelectBottomBar
-                }
-            }
-            .navigationTitle("书源")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(isSelecting ? "完成" : "多选") {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            isSelecting.toggle()
-                            if !isSelecting { selectedIds.removeAll() }
-                        }
-                    }
-                }
-
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    // 高频操作外露：批量测试一键直达，测试中变停止
-                    Button {
-                        if isBatchTesting {
-                            stopBatchTest()
-                        } else {
-                            startBatchTest(on: filteredSources)
-                        }
-                    } label: {
-                        Image(systemName: isBatchTesting ? "stop.circle" : "play.circle")
-                    }
-                    .disabled(!isBatchTesting && filteredSources.isEmpty)
-
-                    Menu {
-                        NavigationLink {
-                            ReplaceRulesView()
-                        } label: {
-                            Label("净化替换规则", systemImage: "wand.and.stars")
-                        }
-
-                        Button {
-                            showTestKeywordAlert = true
-                        } label: {
-                            Label("修改测试词（当前：\(testKeyword)）", systemImage: "text.magnifyingglass")
-                        }
-
-                        if !failedIds.isEmpty {
-                            Divider()
-                            Button {
-                                try? container.sourceRepo.setEnabled(ids: failedIds, enabled: false)
-                                reload()
-                            } label: {
-                                Label("禁用全部失效源（\(failedIds.count)）", systemImage: "pause.circle")
-                            }
-                            Button(role: .destructive) {
-                                confirmDeleteTitle = "删除全部 \(failedIds.count) 个测试失效书源？"
-                                confirmDeleteIds = failedIds
-                                showDeleteConfirm = true
-                            } label: {
-                                Label("删除全部失效源（\(failedIds.count)）", systemImage: "trash")
-                            }
-                        }
-
-                        if !filteredSources.isEmpty {
-                            Divider()
-                            Button {
-                                try? container.sourceRepo.setEnabled(ids: filteredSources.map(\.id), enabled: true)
-                                reload()
-                            } label: {
-                                Label("启用当前筛选（\(filteredSources.count)）", systemImage: "checkmark.circle")
-                            }
-                            Button {
-                                try? container.sourceRepo.setEnabled(ids: filteredSources.map(\.id), enabled: false)
-                                reload()
-                            } label: {
-                                Label("禁用当前筛选（\(filteredSources.count)）", systemImage: "xmark.circle")
-                            }
-                            Button(role: .destructive) {
-                                confirmDeleteTitle = "删除当前筛选出的 \(filteredSources.count) 个书源？"
-                                confirmDeleteIds = filteredSources.map(\.id)
-                                showDeleteConfirm = true
-                            } label: {
-                                Label("删除当前筛选（\(filteredSources.count)）", systemImage: "trash.fill")
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-
-                    Menu {
-                        Button {
-                            importURLText = ""
-                            importJSONText = ""
-                            importMessage = nil
-                            showImportSheet = true
-                        } label: {
-                            Label("导入 Legado 书源（链接 / JSON）", systemImage: "square.and.arrow.down")
-                        }
-
-                        Button {
-                            showCreateSourceSheet = true
-                        } label: {
-                            Label("新建空白书源", systemImage: "doc.badge.plus")
-                        }
-                    } label: {
-                        Label("添加书源", systemImage: "plus")
-                    }
-                }
-            }
-            .alert("设置测试关键词", isPresented: $showTestKeywordAlert) {
-                TextField("例如：凡人 / 斗破 / 诡秘", text: $testKeyword)
-                Button("确定") {}
-            } message: {
-                Text("单源或批量测试书源时将使用该书名进行搜索校验。")
-            }
-            .confirmationDialog(confirmDeleteTitle, isPresented: $showDeleteConfirm, titleVisibility: .visible) {
-                Button("确认删除（\(confirmDeleteIds.count) 个）", role: .destructive) {
-                    try? container.sourceRepo.deleteSources(ids: confirmDeleteIds)
-                    for id in confirmDeleteIds {
-                        testResults.removeValue(forKey: id)
-                        selectedIds.remove(id)
-                    }
-                    confirmDeleteIds = []
-                    reload()
-                }
-                Button("取消", role: .cancel) {
-                    confirmDeleteIds = []
-                }
-            }
-            .sheet(isPresented: $showImportSheet) {
-                importSheet
-            }
-            .sheet(item: $editingSource) { src in
-                SourceEditorSheet(source: src, defaultTestKeyword: testKeyword) {
-                    testResults.removeValue(forKey: src.id)
-                    reload()
-                }
-            }
-            .sheet(isPresented: $showCreateSourceSheet) {
-                SourceEditorSheet(source: nil, defaultTestKeyword: testKeyword) {
-                    reload()
-                }
-            }
-            .sheet(item: $activeChallenge) { item in
-                ChallengeVerificationSheet(url: item.challengeURL) {
-                    Task { await testSingleSource(item.source, forceWebView: true) }
-                }
-            }
-            .onAppear {
-                reload()
-                #if DEBUG
-                // Simulator diagnostics: `--autobatch` starts a full batch test right away.
-                if CommandLine.arguments.contains("--autobatch"), !autoBatchStarted, !sources.isEmpty {
-                    autoBatchStarted = true
-                    let targets = filteredSources
-                    Task { @MainActor in startBatchTest(on: targets) }
-                }
-                #endif
-            }
-            .onDisappear { stopBatchTest() }
-        }
-    }
-
-    // MARK: - Subviews
-
-    /// Any non-default option inside the filter menu (sort / channel / group)?
-    private var hasSecondaryFilter: Bool {
-        sortMode != .defaultOrder || channelFilter != .all || selectedGroup != nil
-    }
-
-    private var groupSelection: Binding<String?> {
-        Binding(
-            get: { selectedGroup },
-            set: { selectedGroup = $0 }
-        )
-    }
-
-    /// One row of chrome: status chips on the left, a single filter/sort menu on the right.
-    /// Channel / group / sort used to be three separate chips; they are secondary axes and
-    /// now live together in one menu so the status chips get the full width.
-    private var filterBar: some View {
-        HStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(SourceFilterTab.allCases) { tab in
-                        let isSelected = selectedFilter == tab
-                        let count = badgeCount(for: tab)
-                        Button {
-                            selectedFilter = tab
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(tab.rawValue)
-                                if let count {
-                                    Text("\(count)")
-                                        .monospacedDigit()
-                                        .opacity(0.75)
-                                }
-                            }
-                            .font(.caption.weight(isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? .white : .primary)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(
-                                isSelected ? Color.accentColor : Color(.secondarySystemBackground),
-                                in: Capsule()
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            filterMenu
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, 10)
-        .padding(.vertical, 8)
-        .background(Color(.systemBackground))
-        .overlay(alignment: .bottom) { Divider() }
-    }
-
-    private var filterMenu: some View {
-        Menu {
-            Picker("排序", selection: $sortMode) {
-                ForEach(SourceSortMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
-                }
-            }
-
-            Divider()
-
-            Picker("通道", selection: $channelFilter) {
-                ForEach(SourceChannelFilter.allCases) { channel in
-                    Text(channel.rawValue).tag(channel)
-                }
-            }
-
-            if !availableGroups.isEmpty {
-                Divider()
-
-                Picker("分组", selection: groupSelection) {
-                    Text("全部分组").tag(String?.none)
-                    ForEach(availableGroups, id: \.self) { group in
-                        Text(group).tag(String?.some(group))
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: "line.3.horizontal.decrease.circle")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(hasSecondaryFilter ? .white : .primary)
-                .frame(width: 34, height: 30)
-                .background(
-                    hasSecondaryFilter ? Color.accentColor : Color(.secondarySystemBackground),
-                    in: Capsule()
-                )
-        }
-        .disabled(sources.isEmpty)
-    }
-
-    private func badgeCount(for tab: SourceFilterTab) -> Int? {
-        switch tab {
-        case .all: return sources.count
-        case .enabled: return sources.filter(\.enabled).count
-        case .disabled: return sources.filter { !$0.enabled }.count
-        case .failed: return failedIds.isEmpty ? nil : failedIds.count
-        }
-    }
-
-    @ViewBuilder
-    private func sourceRow(_ src: BookSourceRecord) -> some View {
-        let isPicked = selectedIds.contains(src.id)
-        let result = testResults[src.id]
-
-        HStack(alignment: .center, spacing: 12) {
-            if isSelecting {
-                Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(isPicked ? Color.accentColor : Color.secondary)
-            }
-
-            // Left: name + host · channel · group (+ single-test detail when we have it)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    if result?.isFailed == true {
-                        Circle()
-                            .fill(Color.red)
-                            .frame(width: 6, height: 6)
-                    }
-                    Text(src.name)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(src.enabled ? Color.primary : Color.secondary)
-                        .lineLimit(1)
-                }
-
-                Text(sourceSubtitle(src))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                if case .ok(let hits, let chapters, _) = result, let chapters {
-                    Text("搜到 \(hits) 本 · 目录 \(chapters) 章")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .monospacedDigit()
-                }
-            }
-
-            Spacer(minLength: 8)
-
-            // Right: enable switch on top, compact test status underneath.
-            // Per-row play button removed — single test lives in swipe / context menu / batch run.
-            if !isSelecting {
-                VStack(alignment: .trailing, spacing: 6) {
-                    Toggle("", isOn: Binding(
-                        get: { src.enabled },
-                        set: { val in
-                            try? container.sourceRepo.setEnabled(id: src.id, enabled: val)
-                            reload()
-                        }
-                    ))
-                    .labelsHidden()
-
-                    statusLabel(for: src, result: result)
-                }
-                .frame(maxWidth: 160, alignment: .trailing)
-            }
-        }
-        .padding(.vertical, 6)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if isSelecting {
-                if isPicked {
-                    selectedIds.remove(src.id)
-                } else {
-                    selectedIds.insert(src.id)
-                }
-            } else {
-                editingSource = src
-            }
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) {
-                try? container.sourceRepo.deleteSource(id: src.id)
-                testResults.removeValue(forKey: src.id)
-                reload()
-            } label: {
-                Label("删除", systemImage: "trash")
-            }
-        }
-        .swipeActions(edge: .leading, allowsFullSwipe: false) {
-            Button {
-                Task { await testSingleSource(src, forceWebView: false) }
-            } label: {
-                Label("测试", systemImage: "checkmark.seal")
-            }
-            .tint(.green)
-
-            Button {
-                try? container.sourceRepo.setPreferWebView(id: src.id, prefer: !src.preferWebView)
-                reload()
-            } label: {
-                Label(src.preferWebView ? "切HTTP" : "切WV", systemImage: "network")
-            }
-            .tint(src.preferWebView ? .blue : .orange)
-        }
-        .contextMenu {
-            Button {
-                editingSource = src
-            } label: {
-                Label("编辑书源", systemImage: "pencil")
-            }
-            Button {
-                Task { await testSingleSource(src, forceWebView: false) }
-            } label: {
-                Label("测试此书源", systemImage: "play.circle")
-            }
-            Button {
-                UIPasteboard.general.string = src.rawJson
-            } label: {
-                Label("复制书源 JSON", systemImage: "doc.on.doc")
-            }
-            Button {
-                try? container.sourceRepo.setPreferWebView(id: src.id, prefer: !src.preferWebView)
-                reload()
-            } label: {
-                Label(src.preferWebView ? "切换为 HTTP 模式" : "切换为 WebView 模式", systemImage: "network")
-            }
-            Button(role: .destructive) {
-                try? container.sourceRepo.deleteSource(id: src.id)
-                testResults.removeValue(forKey: src.id)
-                reload()
-            } label: {
-                Label("删除书源", systemImage: "trash")
-            }
-        }
-    }
-
-    private func sourceSubtitle(_ src: BookSourceRecord) -> String {
-        var parts: [String] = [URL(string: src.sourceUrl)?.host ?? src.sourceUrl]
-        if src.preferWebView { parts.append("WebView") }
-        if let group = src.groupName, !group.isEmpty { parts.append(group) }
-        return parts.joined(separator: " · ")
-    }
-
-    /// Compact one-line status under the toggle. Untested rows show nothing —
-    /// a "未测试" tag on every row was pure noise.
-    @ViewBuilder
-    private func statusLabel(for src: BookSourceRecord, result: SourceTestResult?) -> some View {
-        switch result {
-        case .none:
-            EmptyView()
-        case .testing:
-            ProgressView().controlSize(.mini)
-        case .ok(_, _, let ms):
-            Text("✓ \(ms)ms")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.green)
-        case .challenge(let url):
-            Button {
-                activeChallenge = PendingSourceChallenge(source: src, challengeURL: url)
-            } label: {
-                Text("需验证")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.orange)
-            }
-            .buttonStyle(.plain)
-        case .failed(let reason):
-            Text("× \(reason)")
-                .font(.caption2)
-                .foregroundStyle(.red)
-                .lineLimit(1)
-        }
-    }
-
-    private var batchProgressBanner: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("测试中 \(batchCompleted)/\(batchTotal) · 可用 \(passedCount) · 失效 \(failedIds.count)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                Spacer()
-                Button("停止") {
-                    stopBatchTest()
-                }
-                .font(.caption.weight(.semibold))
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-            }
-            ProgressView(value: Double(batchCompleted), total: Double(max(1, batchTotal)))
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color(.systemBackground))
-        .overlay(alignment: .bottom) { Divider() }
-    }
-
-    /// Shown after a batch run finishes (or is stopped) so the outcome is visible
-    /// even after the rows scroll past; offers the usual follow-up (purge failures).
-    private func batchSummaryBanner(_ summary: BatchTestSummary) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: summary.failed == 0 ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .foregroundStyle(summary.failed == 0 ? .green : .orange)
-            Text("可用 \(summary.ok) · 需验证 \(summary.challenge) · 失效 \(summary.failed)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            if summary.failed > 0 {
-                Button("删除失效") {
-                    batchSummary = nil
-                    confirmDeleteTitle = "删除全部 \(failedIds.count) 个测试失效书源？"
-                    confirmDeleteIds = failedIds
-                    showDeleteConfirm = true
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.red)
-            }
-            Button {
-                batchSummary = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(Color(.systemBackground))
-        .overlay(alignment: .bottom) { Divider() }
-    }
-
-    private var multiSelectBottomBar: some View {
-        let visibleIds = filteredSources.map(\.id)
-        let allVisibleSelected = !visibleIds.isEmpty && visibleIds.allSatisfy { selectedIds.contains($0) }
-
-        return HStack(spacing: 12) {
-            Button(allVisibleSelected ? "取消全选" : "全选(\(visibleIds.count))") {
-                if allVisibleSelected {
-                    for id in visibleIds { selectedIds.remove(id) }
-                } else {
-                    for id in visibleIds { selectedIds.insert(id) }
-                }
-            }
-            .font(.footnote.weight(.medium))
-
-            Spacer()
-
-            Button("启用") {
-                try? container.sourceRepo.setEnabled(ids: Array(selectedIds), enabled: true)
-                reload()
-            }
-            .font(.footnote)
-            .disabled(selectedIds.isEmpty)
-
-            Button("禁用") {
-                try? container.sourceRepo.setEnabled(ids: Array(selectedIds), enabled: false)
-                reload()
-            }
-            .font(.footnote)
-            .disabled(selectedIds.isEmpty)
-
-            Button("测试") {
-                let picked = sources.filter { selectedIds.contains($0.id) }
-                isSelecting = false
-                selectedIds.removeAll()
-                startBatchTest(on: picked)
-            }
-            .font(.footnote)
-            .disabled(selectedIds.isEmpty || isBatchTesting)
-
-            Button("删除(\(selectedIds.count))", role: .destructive) {
-                confirmDeleteTitle = "确认删除选中的 \(selectedIds.count) 个书源？"
-                confirmDeleteIds = Array(selectedIds)
-                showDeleteConfirm = true
-            }
-            .font(.footnote.weight(.semibold))
-            .disabled(selectedIds.isEmpty)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
-    }
-
-    // MARK: - Testing Logic
-
-    private func stopBatchTest() {
+    func stopBatchTest() {
         batchTestTask?.cancel()
         batchTestTask = nil
         isBatchTesting = false
     }
 
-    private func testSingleSource(_ src: BookSourceRecord, forceWebView: Bool) async {
-        testResults[src.id] = .testing
+    func testSingleSource(_ src: BookSourceRecord, forceWebView: Bool, container: AppContainer) async {
+        let kw = normalizedTestKeyword
+        liveResults[src.id] = .testing
         let outcome = await Self.probeSource(
             src,
-            keyword: testKeyword,
+            keyword: kw,
             verifyToc: true,
             forceWebView: forceWebView,
             contentService: container.contentService
         )
-        testResults[src.id] = outcome
+        liveResults[src.id] = outcome
+        if let update = outcome.persistedUpdate(for: src.id, testedAt: Date().timeIntervalSince1970) {
+            try? container.sourceRepo.updateTestResult(update)
+        }
+        reload(container: container)
     }
 
-    private func startBatchTest(on targets: [BookSourceRecord]) {
+    func startBatchTest(on targets: [BookSourceRecord], label: String, container: AppContainer) {
         stopBatchTest()
         guard !targets.isEmpty else { return }
-        // Only a *new* run bumps the generation; a manual stop keeps it so the
-        // finishing task still writes its partial summary.
         batchGeneration += 1
 
-        let kw = testKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "凡人" : testKeyword
+        let kw = normalizedTestKeyword
         let contentService = container.contentService
+        let sourceRepo = container.sourceRepo
 
         batchSummary = nil
+        batchTargetLabel = label
         batchTotal = targets.count
         batchCompleted = 0
+        batchLivePassed = 0
+        batchLiveFailed = 0
         isBatchTesting = true
         let generation = batchGeneration
 
@@ -861,7 +377,17 @@ struct SourcesView: View {
         batchTestTask = Task.detached(priority: .userInitiated) {
             await MainActor.run {
                 if let url = BatchTestDiagnostics.logFileURL { try? FileManager.default.removeItem(at: url) }
-                BatchTestDiagnostics.log("batch start total=\(targets.count) http=\(httpTargets.count) web=\(webTargets.count)")
+                BatchTestDiagnostics.log("batch start label=\(label) total=\(targets.count) http=\(httpTargets.count) web=\(webTargets.count)")
+            }
+
+            var pendingWrites: [SourceRepository.SourceTestOutcomeUpdate] = []
+            pendingWrites.reserveCapacity(16)
+
+            func flushWritesIfNeeded(force: Bool = false) {
+                guard !pendingWrites.isEmpty, (force || pendingWrites.count >= 12) else { return }
+                let batch = pendingWrites
+                pendingWrites.removeAll(keepingCapacity: true)
+                try? sourceRepo.updateTestResults(batch)
             }
 
             // 1. High-concurrency HTTP batch check (16 lanes, search-level fast validation)
@@ -883,9 +409,16 @@ struct SourcesView: View {
 
                     for await (id, res) in group {
                         if Task.isCancelled { break }
+                        let now = Date().timeIntervalSince1970
+                        if let update = res.persistedUpdate(for: id, testedAt: now) {
+                            pendingWrites.append(update)
+                            flushWritesIfNeeded()
+                        }
                         await MainActor.run {
-                            self.testResults[id] = res
+                            self.liveResults[id] = res
                             self.batchCompleted += 1
+                            if res.isPassed { self.batchLivePassed += 1 }
+                            if res.isFailed { self.batchLiveFailed += 1 }
                             let name = self.sources.first { $0.id == id }?.name ?? "?"
                             BatchTestDiagnostics.log("http \(self.batchCompleted)/\(targets.count) [\(Self.resultKind(res))] \(name)")
                         }
@@ -907,24 +440,30 @@ struct SourcesView: View {
                 if Task.isCancelled { break }
                 BatchTestDiagnostics.log("web begin \(src.name)")
                 let res = await Self.probeSource(src, keyword: kw, verifyToc: false, forceWebView: false, contentService: contentService)
+                if let update = res.persistedUpdate(for: src.id, testedAt: Date().timeIntervalSince1970) {
+                    pendingWrites.append(update)
+                    flushWritesIfNeeded(force: true)
+                }
                 await MainActor.run {
-                    self.testResults[src.id] = res
+                    self.liveResults[src.id] = res
                     self.batchCompleted += 1
+                    if res.isPassed { self.batchLivePassed += 1 }
+                    if res.isFailed { self.batchLiveFailed += 1 }
                     BatchTestDiagnostics.log("web \(self.batchCompleted)/\(targets.count) [\(Self.resultKind(res))] \(src.name)")
                 }
             }
 
+            flushWritesIfNeeded(force: true)
             BatchTestDiagnostics.log("batch done")
 
             await MainActor.run {
-                // A newer run started meanwhile? It owns the state — don't clobber it.
-                // A manually stopped run (same generation) still gets its partial summary.
                 guard self.batchGeneration == generation else { return }
                 self.isBatchTesting = false
+                self.reload(container: container)
 
-                var summary = BatchTestSummary(ok: 0, challenge: 0, failed: 0)
+                var summary = BatchTestSummary(targetLabel: label, ok: 0, challenge: 0, failed: 0)
                 for src in targets {
-                    switch self.testResults[src.id] {
+                    switch self.effectiveResult(for: src) {
                     case .ok: summary.ok += 1
                     case .challenge: summary.challenge += 1
                     case .failed: summary.failed += 1
@@ -932,11 +471,21 @@ struct SourcesView: View {
                     }
                 }
                 self.batchSummary = summary
-
-                if self.passedCount > 0 && self.sortMode == .defaultOrder {
-                    self.sortMode = .testedFastest
-                }
             }
+        }
+    }
+
+    private var normalizedTestKeyword: String {
+        let trimmed = testKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "凡人" : trimmed
+    }
+
+    private static func resultKind(_ result: SourceTestResult) -> String {
+        switch result {
+        case .ok(_, _, let ms): return "ok \(ms)ms"
+        case .challenge: return "challenge"
+        case .failed(let reason): return "fail \(reason.prefix(40))"
+        case .testing: return "testing"
         }
     }
 
@@ -961,7 +510,6 @@ struct SourcesView: View {
 
         let started = Date()
         let memBefore = BatchTestDiagnostics.footprintMB()
-        // A single probe must not eat hundreds of MB; log any big delta so the culprit is identifiable.
         func reportSpike(stage: String, hits: Int? = nil) {
             let delta = BatchTestDiagnostics.footprintMB() - memBefore
             if delta >= 40 {
@@ -995,7 +543,7 @@ struct SourcesView: View {
             return .ok(hits: hits.count, chapters: nil, ms: ms)
         } catch FetchError.blocked {
             reportSpike(stage: "blocked")
-            return .failed("已被网站封禁 (Blocked)")
+            return .failed("已被网站封禁")
         } catch FetchError.cloudflareChallenge(let url) {
             return .challenge(url)
         } catch FetchError.httpStatus(let code) {
@@ -1006,8 +554,899 @@ struct SourcesView: View {
             return .failed(error.localizedDescription)
         }
     }
+}
 
-    private var importSheet: some View {
+// MARK: - Level 1: Sources Overview (Notes / Mail Style)
+
+struct SourcesView: View {
+    @Environment(AppContainer.self) private var container
+    @State private var store = SourcesStore()
+    @State private var searchText = ""
+    @State private var autoBatchStarted = false
+
+    // Sheets & alerts
+    @State private var showImportSheet = false
+    @State private var showCreateSourceSheet = false
+    @State private var editingSource: BookSourceRecord?
+    @State private var activeChallenge: PendingSourceChallenge?
+    @State private var showTestKeywordAlert = false
+    @State private var keywordDraft = ""
+    @State private var showFailedCleanupDialog = false
+
+    private var trimmedSearch: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var globalSearchHits: [BookSourceRecord] {
+        store.matchingSearch(trimmedSearch)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if store.sources.isEmpty {
+                    emptyStateSection
+                } else if !trimmedSearch.isEmpty {
+                    globalSearchSection
+                } else {
+                    overviewSections
+                }
+            }
+            .listStyle(.insetGrouped)
+            .searchable(text: $searchText, prompt: "搜索书源名、分组或网址")
+            .navigationTitle("书源")
+            .navigationDestination(for: SourceCategory.self) { category in
+                SourceCategoryListView(category: category, store: store)
+            }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        if store.isBatchTesting {
+                            store.stopBatchTest()
+                        } else {
+                            store.startBatchTest(on: store.sources, label: "全部书源", container: container)
+                        }
+                    } label: {
+                        Image(systemName: store.isBatchTesting ? "stop.circle.fill" : "play.circle")
+                            .foregroundStyle(store.isBatchTesting ? .red : .accentColor)
+                    }
+                    .disabled(!store.isBatchTesting && store.sources.isEmpty)
+                    .accessibilityLabel(store.isBatchTesting ? "停止批量测试" : "批量测试全部书源")
+
+                    Menu {
+                        Button {
+                            showImportSheet = true
+                        } label: {
+                            Label("导入 Legado 书源（链接 / 文件 / JSON）", systemImage: "square.and.arrow.down")
+                        }
+
+                        Button {
+                            showCreateSourceSheet = true
+                        } label: {
+                            Label("新建空白书源", systemImage: "doc.badge.plus")
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("添加书源")
+                }
+            }
+            .alert("设置测试关键词", isPresented: $showTestKeywordAlert) {
+                TextField("例如：凡人 / 斗破 / 诡秘", text: $keywordDraft)
+                Button("确定") {
+                    let trimmed = keywordDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    store.testKeyword = trimmed.isEmpty ? "凡人" : trimmed
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("单源或批量测试书源时将使用该书名进行搜索校验。")
+            }
+            .confirmationDialog(
+                "清理 \(store.failedIds.count) 个测试失效书源",
+                isPresented: $showFailedCleanupDialog,
+                titleVisibility: .visible
+            ) {
+                Button("禁用全部失效源（\(store.failedIds.count)）") {
+                    store.setEnabled(ids: store.failedIds, enabled: false, container: container)
+                    store.batchSummary = nil
+                }
+                Button("删除全部失效源（\(store.failedIds.count)）", role: .destructive) {
+                    store.deleteSources(ids: store.failedIds, container: container)
+                    store.batchSummary = nil
+                }
+                Button("取消", role: .cancel) {}
+            }
+            .sheet(isPresented: $showImportSheet) {
+                SourceImportSheet {
+                    store.reload(container: container)
+                }
+            }
+            .sheet(item: $editingSource) { src in
+                SourceEditorSheet(source: src, defaultTestKeyword: store.testKeyword) {
+                    store.didEditSource(id: src.id, container: container)
+                }
+            }
+            .sheet(isPresented: $showCreateSourceSheet) {
+                SourceEditorSheet(source: nil, defaultTestKeyword: store.testKeyword) {
+                    store.reload(container: container)
+                }
+            }
+            .sheet(item: $activeChallenge) { item in
+                ChallengeVerificationSheet(url: item.challengeURL) {
+                    Task { await store.testSingleSource(item.source, forceWebView: true, container: container) }
+                }
+            }
+            .onAppear {
+                store.reload(container: container)
+                #if DEBUG
+                if CommandLine.arguments.contains("--autobatch"), !autoBatchStarted, !store.sources.isEmpty {
+                    autoBatchStarted = true
+                    let targets = store.sources
+                    Task { @MainActor in
+                        store.startBatchTest(on: targets, label: "全部书源", container: container)
+                    }
+                }
+                #endif
+            }
+        }
+    }
+
+    // MARK: - Overview Sections
+
+    @ViewBuilder
+    private var emptyStateSection: some View {
+        Section {
+            VStack(spacing: 16) {
+                ContentUnavailableView(
+                    "还没有导入书源",
+                    systemImage: "square.stack.3d.up",
+                    description: Text("导入 Legado 书源链接、JSON 文件，或直接新建空白书源。")
+                )
+                HStack(spacing: 12) {
+                    Button {
+                        showImportSheet = true
+                    } label: {
+                        Label("导入书源", systemImage: "square.and.arrow.down")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button {
+                        showCreateSourceSheet = true
+                    } label: {
+                        Text("新建书源")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding(.bottom, 12)
+            }
+            .frame(maxWidth: .infinity)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 24, leading: 16, bottom: 16, trailing: 16))
+        }
+    }
+
+    @ViewBuilder
+    private var globalSearchSection: some View {
+        if globalSearchHits.isEmpty {
+            ContentUnavailableView.search(text: searchText)
+                .listRowBackground(Color.clear)
+        } else {
+            Section("找到 \(globalSearchHits.count) 个书源") {
+                ForEach(globalSearchHits) { src in
+                    SourceListRow(
+                        source: src,
+                        result: store.effectiveResult(for: src),
+                        isSelecting: false,
+                        isSelected: false,
+                        onTap: { editingSource = src },
+                        onToggleEnabled: {
+                            store.setEnabled(id: src.id, enabled: !src.enabled, container: container)
+                        },
+                        onTest: {
+                            Task { await store.testSingleSource(src, forceWebView: false, container: container) }
+                        },
+                        onToggleWebView: {
+                            store.setPreferWebView(id: src.id, prefer: !src.preferWebView, container: container)
+                        },
+                        onDelete: {
+                            store.deleteSources(ids: [src.id], container: container)
+                        },
+                        onChallenge: { url in
+                            activeChallenge = PendingSourceChallenge(source: src, challengeURL: url)
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var overviewSections: some View {
+        // 1. Live batch progress or completion summary
+        if store.isBatchTesting {
+            Section {
+                BatchProgressRow(store: store)
+            }
+        } else if let summary = store.batchSummary {
+            Section {
+                HStack(spacing: 10) {
+                    Image(systemName: summary.failed == 0 ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                        .foregroundStyle(summary.failed == 0 ? .green : .orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(summary.targetLabel)测试完成")
+                            .font(.subheadline.weight(.medium))
+                        Text("可用 \(summary.ok) · 需验证 \(summary.challenge) · 失效 \(summary.failed)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    Spacer(minLength: 6)
+                    if summary.failed > 0 && !store.failedIds.isEmpty {
+                        Button("清理失效") {
+                            showFailedCleanupDialog = true
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.red)
+                        .buttonStyle(.plain)
+                    }
+                    Button {
+                        store.batchSummary = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.vertical, 2)
+            }
+        }
+
+        // 2. Status smart lists
+        let allCount = store.sources.count
+        let enabledCount = store.count(in: .enabled)
+        let okCount = store.count(in: .ok)
+        let challengeCount = store.count(in: .challenge)
+        let failedCount = store.count(in: .failed)
+        let disabledCount = store.count(in: .disabled)
+
+        Section {
+            categoryRow(.all, icon: "square.stack.3d.up.fill", tint: .blue, count: allCount)
+            categoryRow(.enabled, icon: "checkmark.circle.fill", tint: .teal, count: enabledCount)
+            if okCount > 0 {
+                categoryRow(.ok, icon: "bolt.fill", tint: .green, count: okCount)
+            }
+            if challengeCount > 0 {
+                categoryRow(.challenge, icon: "shield.lefthalf.filled", tint: .orange, count: challengeCount)
+            }
+            if failedCount > 0 {
+                categoryRow(.failed, icon: "exclamationmark.triangle.fill", tint: .red, count: failedCount)
+            }
+            if disabledCount > 0 {
+                categoryRow(.disabled, icon: "pause.circle.fill", tint: .gray, count: disabledCount)
+            }
+        } header: {
+            Text("状态")
+        } footer: {
+            if !store.hasAnyTestResult {
+                Text("点右上角 ▶ 批量测试可用性，测试结果会自动保存。")
+            }
+        }
+
+        // 3. Groups
+        let buckets = store.groupBuckets
+        if !buckets.isEmpty {
+            Section("分组") {
+                ForEach(buckets, id: \.name) { bucket in
+                    categoryRow(.group(bucket.name), icon: "folder.fill", tint: .indigo, count: bucket.count)
+                }
+                if store.ungroupedCount > 0 {
+                    categoryRow(.ungrouped, icon: "tray", tint: .secondary, count: store.ungroupedCount)
+                }
+            }
+        }
+
+        // 4. Utilities
+        Section("工具") {
+            NavigationLink {
+                ReplaceRulesView()
+            } label: {
+                HStack(spacing: 12) {
+                    categoryIcon("wand.and.stars", tint: .purple)
+                    Text("净化替换规则")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text("\(store.replaceRuleCount)")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Button {
+                keywordDraft = store.testKeyword
+                showTestKeywordAlert = true
+            } label: {
+                HStack(spacing: 12) {
+                    categoryIcon("text.magnifyingglass", tint: .gray)
+                    Text("测试关键词")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text(store.testKeyword)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func categoryRow(_ category: SourceCategory, icon: String, tint: Color, count: Int) -> some View {
+        NavigationLink(value: category) {
+            HStack(spacing: 12) {
+                categoryIcon(icon, tint: tint)
+                Text(category.title)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer()
+                Text("\(count)")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func categoryIcon(_ systemName: String, tint: Color) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: 28, height: 28)
+            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+}
+
+// MARK: - Level 2: Clean Category Source List
+
+private struct SourceCategoryListView: View {
+    @Environment(AppContainer.self) private var container
+    let category: SourceCategory
+    let store: SourcesStore
+
+    @State private var localSearchText = ""
+    @State private var sortMode: SourceSortMode
+    @State private var channelFilter: SourceChannelFilter = .all
+
+    // Selection & actions
+    @State private var isSelecting = false
+    @State private var selectedIds: Set<String> = []
+    @State private var editingSource: BookSourceRecord?
+    @State private var activeChallenge: PendingSourceChallenge?
+    @State private var confirmDeleteTitle = ""
+    @State private var confirmDeleteIds: [String] = []
+    @State private var showDeleteConfirm = false
+
+    init(category: SourceCategory, store: SourcesStore) {
+        self.category = category
+        self.store = store
+        _sortMode = State(initialValue: category.defaultSortMode)
+    }
+
+    private var hasCustomSortOrFilter: Bool {
+        sortMode != category.defaultSortMode || channelFilter != .all
+    }
+
+    private var displayedSources: [BookSourceRecord] {
+        var list = store.sources(in: category)
+
+        switch channelFilter {
+        case .all: break
+        case .http: list = list.filter { !$0.preferWebView }
+        case .webView: list = list.filter(\.preferWebView)
+        }
+
+        list = store.matchingSearch(localSearchText, within: list)
+        return store.sort(list, by: sortMode)
+    }
+
+    private var activeFilterSummary: String {
+        var parts: [String] = []
+        if sortMode != category.defaultSortMode {
+            parts.append(sortMode.rawValue)
+        }
+        if channelFilter != .all {
+            parts.append(channelFilter.rawValue)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        List {
+            if store.isBatchTesting {
+                BatchProgressRow(store: store)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+            }
+
+            if category == .failed, !displayedSources.isEmpty, !isSelecting {
+                failedQuickActionsRow
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                    .listRowBackground(Color(.secondarySystemBackground).opacity(0.65))
+            }
+
+            if hasCustomSortOrFilter {
+                HStack(spacing: 8) {
+                    Image(systemName: "line.3.horizontal.decrease")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(activeFilterSummary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("重置") {
+                        sortMode = category.defaultSortMode
+                        channelFilter = .all
+                    }
+                    .font(.caption.weight(.medium))
+                }
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                .listRowBackground(Color(.secondarySystemBackground).opacity(0.5))
+            }
+
+            if displayedSources.isEmpty {
+                ContentUnavailableView(
+                    localSearchText.isEmpty ? "此分类下暂无书源" : "没有匹配的书源",
+                    systemImage: localSearchText.isEmpty ? "tray" : "magnifyingglass",
+                    description: Text(localSearchText.isEmpty ? "返回上一页可查看其他状态或分组。" : "尝试更换关键词或重置筛选条件。")
+                )
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .frame(maxWidth: .infinity, minHeight: 320)
+            } else {
+                ForEach(displayedSources) { src in
+                    let isPicked = selectedIds.contains(src.id)
+                    SourceListRow(
+                        source: src,
+                        result: store.effectiveResult(for: src),
+                        isSelecting: isSelecting,
+                        isSelected: isPicked,
+                        onTap: {
+                            if isSelecting {
+                                if isPicked {
+                                    selectedIds.remove(src.id)
+                                } else {
+                                    selectedIds.insert(src.id)
+                                }
+                            } else {
+                                editingSource = src
+                            }
+                        },
+                        onToggleEnabled: {
+                            store.setEnabled(id: src.id, enabled: !src.enabled, container: container)
+                        },
+                        onTest: {
+                            Task { await store.testSingleSource(src, forceWebView: false, container: container) }
+                        },
+                        onToggleWebView: {
+                            store.setPreferWebView(id: src.id, prefer: !src.preferWebView, container: container)
+                        },
+                        onDelete: {
+                            store.deleteSources(ids: [src.id], container: container)
+                            selectedIds.remove(src.id)
+                        },
+                        onChallenge: { url in
+                            activeChallenge = PendingSourceChallenge(source: src, challengeURL: url)
+                        }
+                    )
+                }
+            }
+        }
+        .listStyle(.plain)
+        .searchable(text: $localSearchText, prompt: "筛选当前列表")
+        .navigationTitle(category.title)
+        .navigationBarTitleDisplayMode(.large)
+        .navigationBarBackButtonHidden(isSelecting)
+        .toolbar {
+            if isSelecting {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            isSelecting = false
+                            selectedIds.removeAll()
+                        }
+                    }
+                    .fontWeight(.semibold)
+                }
+            } else {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        if store.isBatchTesting {
+                            store.stopBatchTest()
+                        } else {
+                            store.startBatchTest(on: displayedSources, label: category.title, container: container)
+                        }
+                    } label: {
+                        Image(systemName: store.isBatchTesting ? "stop.circle.fill" : "play.circle")
+                            .foregroundStyle(store.isBatchTesting ? .red : .accentColor)
+                    }
+                    .disabled(!store.isBatchTesting && displayedSources.isEmpty)
+                    .accessibilityLabel(store.isBatchTesting ? "停止测试" : "测试当前列表")
+
+                    Menu {
+                        Picker("排序", selection: $sortMode) {
+                            ForEach(SourceSortMode.allCases) { mode in
+                                Text(mode.rawValue).tag(mode)
+                            }
+                        }
+
+                        Divider()
+
+                        Picker("通道", selection: $channelFilter) {
+                            ForEach(SourceChannelFilter.allCases) { channel in
+                                Text(channel.rawValue).tag(channel)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: hasCustomSortOrFilter ? "line.3.horizontal.decrease.circle.fill" : "arrow.up.arrow.down.circle")
+                    }
+                    .accessibilityLabel("排序与通道筛选")
+
+                    Button("选择") {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            isSelecting = true
+                        }
+                    }
+                    .disabled(displayedSources.isEmpty)
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if isSelecting {
+                multiSelectBottomBar
+            }
+        }
+        .confirmationDialog(confirmDeleteTitle, isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+            Button("确认删除（\(confirmDeleteIds.count) 个）", role: .destructive) {
+                store.deleteSources(ids: confirmDeleteIds, container: container)
+                for id in confirmDeleteIds { selectedIds.remove(id) }
+                confirmDeleteIds = []
+                if isSelecting && selectedIds.isEmpty {
+                    isSelecting = false
+                }
+            }
+            Button("取消", role: .cancel) {
+                confirmDeleteIds = []
+            }
+        }
+        .sheet(item: $editingSource) { src in
+            SourceEditorSheet(source: src, defaultTestKeyword: store.testKeyword) {
+                store.didEditSource(id: src.id, container: container)
+            }
+        }
+        .sheet(item: $activeChallenge) { item in
+            ChallengeVerificationSheet(url: item.challengeURL) {
+                Task { await store.testSingleSource(item.source, forceWebView: true, container: container) }
+            }
+        }
+    }
+
+    private var failedQuickActionsRow: some View {
+        let ids = displayedSources.map(\.id)
+        let enabledFailedIds = displayedSources.filter(\.enabled).map(\.id)
+
+        return HStack(spacing: 10) {
+            Text("\(ids.count) 个失效源")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+
+            Spacer()
+
+            if !enabledFailedIds.isEmpty {
+                Button("全部禁用") {
+                    store.setEnabled(ids: enabledFailedIds, enabled: false, container: container)
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+
+            Button("全部删除", role: .destructive) {
+                confirmDeleteTitle = "删除当前 \(ids.count) 个失效书源？"
+                confirmDeleteIds = ids
+                showDeleteConfirm = true
+            }
+            .font(.caption.weight(.semibold))
+            .buttonStyle(.bordered)
+            .tint(.red)
+            .controlSize(.mini)
+        }
+    }
+
+    private var multiSelectBottomBar: some View {
+        let visibleIds = displayedSources.map(\.id)
+        let allVisibleSelected = !visibleIds.isEmpty && visibleIds.allSatisfy { selectedIds.contains($0) }
+
+        return HStack(spacing: 14) {
+            Button(allVisibleSelected ? "取消全选" : "全选(\(visibleIds.count))") {
+                if allVisibleSelected {
+                    for id in visibleIds { selectedIds.remove(id) }
+                } else {
+                    for id in visibleIds { selectedIds.insert(id) }
+                }
+            }
+            .font(.footnote.weight(.medium))
+
+            Spacer()
+
+            Button("启用") {
+                store.setEnabled(ids: Array(selectedIds), enabled: true, container: container)
+            }
+            .font(.footnote)
+            .disabled(selectedIds.isEmpty)
+
+            Button("禁用") {
+                store.setEnabled(ids: Array(selectedIds), enabled: false, container: container)
+            }
+            .font(.footnote)
+            .disabled(selectedIds.isEmpty)
+
+            Button("测试") {
+                let picked = store.sources.filter { selectedIds.contains($0.id) }
+                isSelecting = false
+                selectedIds.removeAll()
+                store.startBatchTest(on: picked, label: "选中 \(picked.count) 个书源", container: container)
+            }
+            .font(.footnote)
+            .disabled(selectedIds.isEmpty || store.isBatchTesting)
+
+            Button("删除(\(selectedIds.count))", role: .destructive) {
+                confirmDeleteTitle = "确认删除选中的 \(selectedIds.count) 个书源？"
+                confirmDeleteIds = Array(selectedIds)
+                showDeleteConfirm = true
+            }
+            .font(.footnote.weight(.semibold))
+            .disabled(selectedIds.isEmpty)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+    }
+}
+
+// MARK: - Shared Row & Progress Components
+
+private struct BatchProgressRow: View {
+    let store: SourcesStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("正在测试\(store.batchTargetLabel) \(store.batchCompleted)/\(store.batchTotal) · 可用 \(store.batchLivePassed) · 失效 \(store.batchLiveFailed)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                Button("停止") {
+                    store.stopBatchTest()
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+            ProgressView(value: Double(store.batchCompleted), total: Double(max(1, store.batchTotal)))
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// Strictly two-line source row with uniform height across every state.
+/// No green iOS switch wall — enable/disable lives on leading full-swipe, context menu, multi-select, and editor.
+private struct SourceListRow: View {
+    let source: BookSourceRecord
+    let result: SourceTestResult?
+    let isSelecting: Bool
+    let isSelected: Bool
+
+    let onTap: () -> Void
+    let onToggleEnabled: () -> Void
+    let onTest: () -> Void
+    let onToggleWebView: () -> Void
+    let onDelete: () -> Void
+    let onChallenge: (URL) -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 11) {
+            if isSelecting {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+            } else {
+                statusDot
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(source.name)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(source.enabled ? Color.primary : Color.secondary)
+                        .lineLimit(1)
+
+                    if source.preferWebView {
+                        Text("WV")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
+                }
+
+                Text(subtitleText)
+                    .font(.caption)
+                    .foregroundStyle(subtitleColor)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            if !isSelecting {
+                trailingBadge
+            }
+        }
+        .opacity(source.enabled ? 1.0 : 0.52)
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
+        .swipeActions(edge: .leading, allowsFullSwipe: !isSelecting) {
+            if !isSelecting {
+                Button(action: onToggleEnabled) {
+                    Label(source.enabled ? "禁用" : "启用", systemImage: source.enabled ? "pause.circle" : "checkmark.circle")
+                }
+                .tint(source.enabled ? .orange : .blue)
+
+                Button(action: onTest) {
+                    Label("测试", systemImage: "play.circle")
+                }
+                .tint(.green)
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: !isSelecting) {
+            if !isSelecting {
+                Button(role: .destructive, action: onDelete) {
+                    Label("删除", systemImage: "trash")
+                }
+            }
+        }
+        .contextMenu {
+            Button(action: onTap) {
+                Label("编辑书源", systemImage: "pencil")
+            }
+            Button(action: onToggleEnabled) {
+                Label(source.enabled ? "禁用此书源" : "启用此书源", systemImage: source.enabled ? "pause.circle" : "checkmark.circle")
+            }
+            Button(action: onTest) {
+                Label("测试此书源", systemImage: "play.circle")
+            }
+            Button(action: onToggleWebView) {
+                Label(source.preferWebView ? "切换为 HTTP 模式" : "切换为 WebView 模式", systemImage: "network")
+            }
+            Button {
+                UIPasteboard.general.string = source.rawJson
+            } label: {
+                Label("复制书源 JSON", systemImage: "doc.on.doc")
+            }
+            Divider()
+            Button(role: .destructive, action: onDelete) {
+                Label("删除书源", systemImage: "trash")
+            }
+        }
+    }
+
+    private var statusDot: some View {
+        let color: Color = {
+            if !source.enabled { return Color(.tertiaryLabel) }
+            switch result {
+            case .ok: return .green
+            case .challenge: return .orange
+            case .failed: return .red
+            case .testing: return .accentColor.opacity(0.6)
+            case .none: return Color(.quaternaryLabel)
+            }
+        }()
+
+        return Circle()
+            .fill(color)
+            .frame(width: 7, height: 7)
+    }
+
+    private var subtitleText: String {
+        switch result {
+        case .failed(let reason):
+            return reason
+        case .ok(let hits, let chapters, _):
+            if let hits, let chapters {
+                return "搜到 \(hits) 本 · 目录 \(chapters) 章 · \(source.displayHost)"
+            }
+            return defaultSubtitle
+        default:
+            return defaultSubtitle
+        }
+    }
+
+    private var defaultSubtitle: String {
+        let tags = source.groupTags
+        if !tags.isEmpty {
+            return "\(tags.prefix(2).joined(separator: "/")) · \(source.displayHost)"
+        }
+        return source.displayHost
+    }
+
+    private var subtitleColor: Color {
+        if case .failed = result, source.enabled {
+            return .red.opacity(0.85)
+        }
+        return .secondary
+    }
+
+    @ViewBuilder
+    private var trailingBadge: some View {
+        switch result {
+        case .testing:
+            ProgressView().controlSize(.mini)
+        case .challenge(let url):
+            Button {
+                onChallenge(url)
+            } label: {
+                Text("去验证")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.orange.opacity(0.14), in: Capsule())
+            }
+            .buttonStyle(.plain)
+        case .ok(_, _, let ms):
+            if source.enabled {
+                Text("\(ms)ms")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.green)
+            } else {
+                Text("已禁用")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case .failed:
+            Text(source.enabled ? "失效" : "已禁用")
+                .font(.caption)
+                .foregroundStyle(source.enabled ? .red : .secondary)
+        case .none:
+            if !source.enabled {
+                Text("已禁用")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+// MARK: - Import Sheet
+
+private struct SourceImportSheet: View {
+    @Environment(AppContainer.self) private var container
+    @Environment(\.dismiss) private var dismiss
+
+    let onImported: () -> Void
+
+    @State private var importURLText = ""
+    @State private var importJSONText = ""
+    @State private var isImporting = false
+    @State private var importMessage: String?
+    @State private var showFileImporter = false
+
+    var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1070,7 +1509,6 @@ struct SourcesView: View {
                 }
             }
             .onAppear {
-                // Prefill from clipboard so paste-one-tap imports just work.
                 guard importURLText.isEmpty, importJSONText.isEmpty,
                       let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
                       !clip.isEmpty else { return }
@@ -1082,7 +1520,7 @@ struct SourcesView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("取消") { showImportSheet = false }
+                    Button("取消") { dismiss() }
                         .disabled(isImporting)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -1090,7 +1528,11 @@ struct SourcesView: View {
                         Task { await runImport() }
                     }
                     .fontWeight(.semibold)
-                    .disabled(isImporting || (importURLText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && importJSONText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                    .disabled(
+                        isImporting
+                            || (importURLText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                && importJSONText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    )
                 }
             }
         }
@@ -1106,7 +1548,9 @@ struct SourcesView: View {
                 try repo.importLegadoData(data)
             }.value
             importMessage = "成功导入 \(report.imported) 个书源（跳过 \(report.skipped)）"
-            reload()
+            onImported()
+            try? await Task.sleep(for: .milliseconds(600))
+            dismiss()
         } catch {
             importMessage = "文件导入失败：\(error.localizedDescription)"
         }
@@ -1120,7 +1564,6 @@ struct SourcesView: View {
         let urlField = importURLText.trimmingCharacters(in: .whitespacesAndNewlines)
         let jsonField = importJSONText.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Allow pasting a URL into either the URL box or the big JSON TextEditor
         let candidateURLString: String?
         if !urlField.isEmpty {
             candidateURLString = urlField
@@ -1160,16 +1603,12 @@ struct SourcesView: View {
 
             let skipNote = report.skipped > 0 ? "（跳过 \(report.skipped) 条非文字/无效源）" : ""
             importMessage = "成功导入 \(report.imported) 个书源\(skipNote)"
-            reload()
+            onImported()
             try? await Task.sleep(for: .milliseconds(700))
-            showImportSheet = false
+            dismiss()
         } catch {
             importMessage = "导入失败：\(error.localizedDescription)"
         }
-    }
-
-    private func reload() {
-        sources = (try? container.sourceRepo.fetchAllSources()) ?? []
     }
 }
 

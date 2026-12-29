@@ -6,6 +6,12 @@ enum SourceFormat: String, Codable, Sendable {
     case browserRule = "browser_rule"
 }
 
+enum SourcePersistedTestStatus: String, Codable, Sendable {
+    case ok
+    case challenge
+    case failed
+}
+
 struct BookSourceRecord: Identifiable, Hashable, Codable, FetchableRecord, PersistableRecord, Sendable {
     static let databaseTableName = "book_sources"
 
@@ -24,6 +30,10 @@ struct BookSourceRecord: Identifiable, Hashable, Codable, FetchableRecord, Persi
     var rawJson: String
     var updatedAt: Double
     var deletedAt: Double?
+    var lastTestStatus: String? = nil
+    var lastTestMs: Int? = nil
+    var lastTestError: String? = nil
+    var lastTestedAt: Double? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -41,10 +51,35 @@ struct BookSourceRecord: Identifiable, Hashable, Codable, FetchableRecord, Persi
         case rawJson = "raw_json"
         case updatedAt = "updated_at"
         case deletedAt = "deleted_at"
+        case lastTestStatus = "last_test_status"
+        case lastTestMs = "last_test_ms"
+        case lastTestError = "last_test_error"
+        case lastTestedAt = "last_tested_at"
     }
 
     var format: SourceFormat {
         SourceFormat(rawValue: sourceFormat) ?? .legado
+    }
+
+    var persistedTestStatus: SourcePersistedTestStatus? {
+        lastTestStatus.flatMap(SourcePersistedTestStatus.init(rawValue:))
+    }
+
+    var groupTags: [String] {
+        guard let raw = groupName, !raw.isEmpty else { return [] }
+        var seen = Set<String>()
+        var tags: [String] = []
+        for piece in raw.components(separatedBy: CharacterSet(charactersIn: ",，;；")) {
+            let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, seen.insert(trimmed).inserted {
+                tags.append(trimmed)
+            }
+        }
+        return tags
+    }
+
+    var displayHost: String {
+        URL(string: sourceUrl)?.host ?? sourceUrl
     }
 
     func decodedLegadoSource() -> LegadoBookSource? {

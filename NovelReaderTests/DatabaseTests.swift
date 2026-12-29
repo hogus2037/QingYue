@@ -108,4 +108,54 @@ final class DatabaseTests: XCTestCase {
         XCTAssertEqual(all[0].id, "https://example.com")
         XCTAssertEqual(all[0].decodedLegadoSource()?.ruleContent?.content, "#content@html")
     }
+
+    func testPersistSourceTestResults() throws {
+        let db = try DatabaseManager.makeInMemory()
+        let sourceRepo = SourceRepository(database: db)
+
+        let json = """
+        [
+          {
+            "bookSourceName": "站点甲",
+            "bookSourceUrl": "https://a.example.com/",
+            "bookSourceGroup": "精品,发现"
+          },
+          {
+            "bookSourceName": "站点乙",
+            "bookSourceUrl": "https://b.example.com/"
+          }
+        ]
+        """
+        _ = try sourceRepo.importLegadoJSON(json)
+        let now = Date().timeIntervalSince1970
+
+        try sourceRepo.updateTestResults([
+            .init(id: "https://a.example.com", status: .ok, latencyMs: 245, error: nil, testedAt: now),
+            .init(id: "https://b.example.com", status: .failed, latencyMs: nil, error: "HTTP 403", testedAt: now)
+        ])
+
+        let fetchedA = try sourceRepo.fetchSource(id: "https://a.example.com")
+        XCTAssertEqual(fetchedA?.persistedTestStatus, .ok)
+        XCTAssertEqual(fetchedA?.lastTestMs, 245)
+        XCTAssertNil(fetchedA?.lastTestError)
+        XCTAssertEqual(fetchedA?.groupTags, ["精品", "发现"])
+
+        let fetchedB = try sourceRepo.fetchSource(id: "https://b.example.com")
+        XCTAssertEqual(fetchedB?.persistedTestStatus, .failed)
+        XCTAssertEqual(fetchedB?.lastTestError, "HTTP 403")
+
+        // Saving an edited record with cleared test fields resets persisted test status.
+        var edited = try XCTUnwrap(fetchedB)
+        edited.name = "站点乙（已修）"
+        edited.lastTestStatus = nil
+        edited.lastTestMs = nil
+        edited.lastTestError = nil
+        edited.lastTestedAt = nil
+        try sourceRepo.saveEditedSource(edited, replacingOldId: edited.id)
+
+        let refetchedB = try sourceRepo.fetchSource(id: "https://b.example.com")
+        XCTAssertEqual(refetchedB?.name, "站点乙（已修）")
+        XCTAssertNil(refetchedB?.persistedTestStatus)
+        XCTAssertNil(refetchedB?.lastTestError)
+    }
 }

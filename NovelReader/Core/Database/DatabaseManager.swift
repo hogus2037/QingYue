@@ -139,6 +139,15 @@ final class DatabaseManager: @unchecked Sendable {
             try db.execute(sql: "UPDATE books SET latest_chapter_at = updated_at WHERE latest_chapter_at IS NULL")
         }
 
+        migrator.registerMigration("v3_source_test_results") { db in
+            try db.alter(table: "book_sources") { t in
+                t.add(column: "last_test_status", .text)
+                t.add(column: "last_test_ms", .integer)
+                t.add(column: "last_test_error", .text)
+                t.add(column: "last_tested_at", .double)
+            }
+        }
+
         return migrator
     }
 }
