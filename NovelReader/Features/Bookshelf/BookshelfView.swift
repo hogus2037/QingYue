@@ -22,8 +22,9 @@ private struct ShelfPressStyle: ButtonStyle {
 
 private struct BookshelfChallengeTarget: Identifiable {
     let id = UUID()
-    let book: BookRecord
+    let host: String
     let challengeURL: URL
+    var books: [BookRecord]
 }
 
 struct BookshelfView: View {
@@ -42,8 +43,12 @@ struct BookshelfView: View {
     @State private var statusBanner: String?
     @State private var statusBannerIsHighlight = false
     @State private var bannerTask: Task<Void, Never>?
-    @State private var pendingChallenge: BookshelfChallengeTarget?
-    @State private var bannerChallenge: BookshelfChallengeTarget?
+    @State private var activeChallengeSheet: BookshelfChallengeTarget?
+    @State private var pendingChallenges: [BookshelfChallengeTarget] = []
+
+    private var bannerChallenge: BookshelfChallengeTarget? {
+        pendingChallenges.first
+    }
 
     private static let updateBadgesKey = "novel_reader.bookshelf_update_badges"
 
@@ -73,9 +78,9 @@ struct BookshelfView: View {
             VStack(spacing: 0) {
                 if let statusBanner {
                     HStack(spacing: 10) {
-                        Image(systemName: statusBannerIsHighlight ? "sparkles" : "checkmark.circle.fill")
+                        Image(systemName: bannerChallenge != nil ? "shield.lefthalf.filled" : (statusBannerIsHighlight ? "sparkles" : "checkmark.circle.fill"))
                             .font(.caption)
-                            .foregroundStyle(statusBannerIsHighlight ? Color(red: 0.84, green: 0.24, blue: 0.22) : .secondary)
+                            .foregroundStyle(bannerChallenge != nil ? .orange : (statusBannerIsHighlight ? Color(red: 0.84, green: 0.24, blue: 0.22) : .secondary))
                         Text(statusBanner)
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.primary)
@@ -83,8 +88,7 @@ struct BookshelfView: View {
                         Spacer()
                         if let ch = bannerChallenge {
                             Button("去验证") {
-                                pendingChallenge = ch
-                                bannerChallenge = nil
+                                activeChallengeSheet = ch
                             }
                             .font(.caption2.weight(.semibold))
                             .buttonStyle(.borderedProminent)
@@ -92,9 +96,10 @@ struct BookshelfView: View {
                             .controlSize(.mini)
                         }
                         Button {
+                            bannerTask?.cancel()
                             withAnimation {
                                 self.statusBanner = nil
-                                self.bannerChallenge = nil
+                                self.pendingChallenges.removeAll()
                             }
                         } label: {
                             Image(systemName: "xmark")
@@ -189,11 +194,10 @@ struct BookshelfView: View {
                     }
                 }
             }
-            .sheet(item: $pendingChallenge) { target in
+            .sheet(item: $activeChallengeSheet) { target in
                 ChallengeVerificationSheet(url: target.challengeURL) {
                     Task {
-                        let outcome = await enrichBookMetadata(target.book, includeToc: true, force: true)
-                        handleSingleRefreshOutcome(book: target.book, outcome: outcome, interactive: false)
+                        await retryBooksAfterChallenge(target)
                     }
                 }
             }
@@ -493,6 +497,44 @@ struct BookshelfView: View {
         case failed
     }
 
+    private func hostKey(for book: BookRecord, fallbackURL: URL? = nil) -> String {
+        if let h = fallbackURL?.host?.lowercased(), !h.isEmpty { return h }
+        if let h = URL(string: book.bookUrl)?.host?.lowercased(), !h.isEmpty { return h }
+        return book.sourceId.lowercased()
+    }
+
+    private func enqueueChallenge(book: BookRecord, url: URL, presentBanner: Bool) {
+        let host = hostKey(for: book, fallbackURL: url)
+        if let idx = pendingChallenges.firstIndex(where: { $0.host == host }) {
+            if !pendingChallenges[idx].books.contains(where: { $0.id == book.id }) {
+                pendingChallenges[idx].books.append(book)
+            }
+        } else {
+            pendingChallenges.append(BookshelfChallengeTarget(host: host, challengeURL: url, books: [book]))
+        }
+        if presentBanner {
+            presentChallengeBanner()
+        }
+    }
+
+    private func presentChallengeBanner(prefix: String? = nil) {
+        guard let first = pendingChallenges.first else { return }
+        let totalBooks = pendingChallenges.reduce(0) { $0 + $1.books.count }
+        let siteCount = pendingChallenges.count
+        let challengeText: String
+        if siteCount > 1 {
+            challengeText = "\(first.host) 等 \(siteCount) 个站点（\(totalBooks) 本）触发人机验证"
+        } else if totalBooks > 1 {
+            challengeText = "\(first.host) 有 \(totalBooks) 本书触发人机验证"
+        } else if let only = first.books.first {
+            challengeText = "《\(display(only.title))》触发人机验证"
+        } else {
+            challengeText = "\(first.host) 触发人机验证"
+        }
+        let message = prefix.map { "\($0)；\(challengeText)" } ?? challengeText
+        showBanner(message, highlight: true, autoDismiss: false)
+    }
+
     private func enrichAllMissingMetadata(force: Bool, showSummary: Bool) async {
         let candidates = items.map(\.book).filter { book in
             guard book.sourceId != "builtin" else { return false }
@@ -503,54 +545,102 @@ struct BookshelfView: View {
             return missingCover || missingAuthor || missingToc
         }
 
+        if force {
+            pendingChallenges.removeAll()
+        }
+
         guard !candidates.isEmpty else {
             if showSummary {
-                showBanner("书架已是最新", highlight: false, challenge: nil)
+                showBanner("书架已是最新", highlight: false)
             }
             return
         }
 
         var updatedBooksCount = 0
         var totalAddedChapters = 0
-        var firstChallenge: BookshelfChallengeTarget?
-        var challengedCount = 0
+        var challengedHosts: [String: URL] = [:]
 
         for book in candidates {
+            let bookHost = hostKey(for: book)
+            // Same site already hit a challenge in this pass: queue it immediately instead of waiting on another blocked request.
+            if let existingChallengeURL = challengedHosts[bookHost] {
+                enqueueChallenge(book: book, url: existingChallengeURL, presentBanner: true)
+                continue
+            }
+
             let outcome = await enrichBookMetadata(book, includeToc: book.totalChapters <= 5 || force, force: force)
             switch outcome {
             case .updated(let added):
                 updatedBooksCount += 1
                 totalAddedChapters += added
             case .challenge(let url):
-                challengedCount += 1
-                if firstChallenge == nil {
-                    firstChallenge = BookshelfChallengeTarget(book: book, challengeURL: url)
-                }
+                let actualHost = hostKey(for: book, fallbackURL: url)
+                challengedHosts[actualHost] = url
+                challengedHosts[bookHost] = url
+                // Surface the verification banner immediately instead of waiting for every other book to finish.
+                enqueueChallenge(book: book, url: url, presentBanner: true)
             default:
                 break
             }
         }
 
+        if !pendingChallenges.isEmpty {
+            let prefix = updatedBooksCount > 0 ? "已更新 \(updatedBooksCount) 本（+\(totalAddedChapters) 章）" : nil
+            presentChallengeBanner(prefix: prefix)
+            return
+        }
+
         guard showSummary else { return }
         if updatedBooksCount > 0 {
-            let cfSuffix = challengedCount > 0 ? "（另有 \(challengedCount) 本需过人机验证）" : ""
-            showBanner(
-                "书架更新：\(updatedBooksCount) 本书共新增 \(totalAddedChapters) 章\(cfSuffix)",
-                highlight: true,
-                challenge: firstChallenge
-            )
-        } else if challengedCount > 0 {
-            showBanner(
-                "有 \(challengedCount) 本书触发人机验证，验证后可检查更新",
-                highlight: true,
-                challenge: firstChallenge
-            )
+            showBanner("书架更新：\(updatedBooksCount) 本书共新增 \(totalAddedChapters) 章", highlight: true)
         } else {
-            showBanner("书架已是最新（已检查 \(candidates.count) 本）", highlight: false, challenge: nil)
+            showBanner("书架已是最新（已检查 \(candidates.count) 本）", highlight: false)
         }
     }
 
-    private func enrichBookMetadata(_ book: BookRecord, includeToc: Bool, force: Bool) async -> RefreshOutcome {
+    private func retryBooksAfterChallenge(_ target: BookshelfChallengeTarget) async {
+        pendingChallenges.removeAll { $0.host == target.host }
+
+        var updatedCount = 0
+        var addedChapters = 0
+        var stillChallenged: [(BookRecord, URL)] = []
+
+        for book in target.books {
+            let outcome = await enrichBookMetadata(book, includeToc: true, force: true, forceWebView: true)
+            switch outcome {
+            case .updated(let added):
+                updatedCount += 1
+                addedChapters += added
+            case .challenge(let url):
+                stillChallenged.append((book, url))
+            default:
+                break
+            }
+        }
+
+        for (book, url) in stillChallenged {
+            enqueueChallenge(book: book, url: url, presentBanner: false)
+        }
+
+        let summaryPrefix: String?
+        if updatedCount > 0 {
+            summaryPrefix = "已更新 \(updatedCount) 本（+\(addedChapters) 章）"
+        } else if stillChallenged.isEmpty {
+            summaryPrefix = target.books.count == 1
+                ? "《\(display(target.books[0].title))》已是最新章节"
+                : "\(target.host) 共 \(target.books.count) 本已是最新"
+        } else {
+            summaryPrefix = nil
+        }
+
+        if !pendingChallenges.isEmpty {
+            presentChallengeBanner(prefix: summaryPrefix)
+        } else if let summaryPrefix {
+            showBanner(summaryPrefix, highlight: updatedCount > 0)
+        }
+    }
+
+    private func enrichBookMetadata(_ book: BookRecord, includeToc: Bool, force: Bool, forceWebView: Bool = false) async -> RefreshOutcome {
         guard !syncingBookIds.contains(book.id) else { return .skipped }
         syncingBookIds.insert(book.id)
         defer { syncingBookIds.remove(book.id) }
@@ -566,7 +656,8 @@ struct BookshelfView: View {
                 tocUrl: book.tocUrl,
                 sampleChapterUrl: existingChapters.first?.url,
                 sourceRecord: source,
-                includeToc: includeToc
+                includeToc: includeToc,
+                forceWebView: forceWebView
             )
 
             var updated = (try? container.bookRepo.fetchBook(id: book.id)) ?? book
@@ -632,37 +723,37 @@ struct BookshelfView: View {
         let name = display(book.title)
         switch outcome {
         case .updated(let added):
-            showBanner("《\(name)》更新 +\(added) 章", highlight: true, challenge: nil)
+            showBanner("《\(name)》更新 +\(added) 章", highlight: true)
         case .upToDate:
-            showBanner("《\(name)》已是最新章节", highlight: false, challenge: nil)
+            showBanner("《\(name)》已是最新章节", highlight: false)
         case .challenge(let url):
+            let target = BookshelfChallengeTarget(host: hostKey(for: book, fallbackURL: url), challengeURL: url, books: [book])
             if interactive {
-                pendingChallenge = BookshelfChallengeTarget(book: book, challengeURL: url)
+                activeChallengeSheet = target
             } else {
-                showBanner("《\(name)》需要完成人机验证", highlight: true, challenge: BookshelfChallengeTarget(book: book, challengeURL: url))
+                enqueueChallenge(book: book, url: url, presentBanner: true)
             }
         case .failed:
-            showBanner("《\(name)》检查更新失败", highlight: false, challenge: nil)
+            showBanner("《\(name)》检查更新失败", highlight: false)
         case .skipped:
             break
         }
     }
 
-    private func showBanner(_ text: String, highlight: Bool, challenge: BookshelfChallengeTarget?) {
+    private func showBanner(_ text: String, highlight: Bool, autoDismiss: Bool = true) {
         bannerTask?.cancel()
         withAnimation(.easeInOut(duration: 0.2)) {
             statusBanner = text
             statusBannerIsHighlight = highlight
-            bannerChallenge = challenge
         }
-        let duration: Double = challenge != nil ? 8.0 : 3.5
+        guard autoDismiss else { return }
         bannerTask = Task {
-            try? await Task.sleep(for: .seconds(duration))
+            try? await Task.sleep(for: .seconds(3.5))
             if !Task.isCancelled {
                 await MainActor.run {
+                    guard self.pendingChallenges.isEmpty else { return }
                     withAnimation(.easeInOut(duration: 0.2)) {
-                        statusBanner = nil
-                        bannerChallenge = nil
+                        self.statusBanner = nil
                     }
                 }
             }

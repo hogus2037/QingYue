@@ -451,6 +451,14 @@ final class SourceContentService: @unchecked Sendable {
             guard let url = URL(string: spec.url) else { throw FetchError.invalidURL(spec.url) }
             return try await WebSessionManager.shared.fetchHTML(url: url, highPriority: highPriority)
         }
-        return try await httpExecutor.fetch(spec)
+        do {
+            return try await httpExecutor.fetch(spec)
+        } catch FetchError.cloudflareChallenge(let challengeURL) {
+            // Reuse the shared WebView session if the user has already cleared this site's challenge.
+            if await WebSessionManager.shared.hasClearanceCookie(for: challengeURL) {
+                return try await WebSessionManager.shared.fetchHTML(url: challengeURL, highPriority: highPriority)
+            }
+            throw FetchError.cloudflareChallenge(challengeURL)
+        }
     }
 }
