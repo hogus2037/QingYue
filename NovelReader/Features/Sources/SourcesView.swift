@@ -761,6 +761,9 @@ struct SourcesView: View {
                 }
                 #endif
             }
+            .onChange(of: container.sourcesRefreshToken) { _, _ in
+                store.reload(container: container)
+            }
         }
     }
 

@@ -25,6 +25,7 @@ struct BackupSyncView: View {
     // Local export / import
     @State private var exportDocument: BackupJSONDocument?
     @State private var exportFilename = "QingYue-backup.json"
+    @State private var shareBackupURL: URL?
     @State private var showFileExporter = false
     @State private var showFileImporter = false
 
@@ -75,9 +76,15 @@ struct BackupSyncView: View {
                 Button {
                     prepareLocalExport()
                 } label: {
-                    Label("导出完整备份（JSON）", systemImage: "square.and.arrow.up")
+                    Label("保存完整备份到「文件」", systemImage: "folder.badge.plus")
                 }
                 .disabled(isBusy)
+
+                if let shareBackupURL {
+                    ShareLink(item: shareBackupURL) {
+                        Label("隔空投送 / 分享备份文件", systemImage: "square.and.arrow.up")
+                    }
+                }
 
                 Button {
                     showFileImporter = true
@@ -88,7 +95,7 @@ struct BackupSyncView: View {
             } header: {
                 Text("本地备份")
             } footer: {
-                Text("导出包含书架、阅读进度、全部书源、净化规则与排版设置（不含在线章节缓存）。导入自动识别轻阅完整备份，以及 Android Legado 导出的 bookshelf.json、bookSource.json、replaceRule.json。")
+                Text("导出包含书架、阅读进度、全部书源、净化规则与排版设置（不含在线章节缓存）。也支持从微信、文件等 App 直接分享 .json / 电子书到「轻阅」导入。")
             }
 
             Section {
@@ -216,6 +223,9 @@ struct BackupSyncView: View {
         }
         .navigationTitle("备份与恢复")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            refreshShareBackupFile()
+        }
         .fileExporter(
             isPresented: $showFileExporter,
             document: exportDocument,
@@ -268,6 +278,15 @@ struct BackupSyncView: View {
             showFileExporter = true
         } catch {
             showStatus("生成备份失败：\(error.localizedDescription)", isError: true)
+        }
+    }
+
+    private func refreshShareBackupFile() {
+        guard let data = try? container.backupService.exportFullBackupData() else { return }
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent(container.backupService.makeDefaultBackupFilename())
+        if (try? data.write(to: tempURL, options: .atomic)) != nil {
+            shareBackupURL = tempURL
         }
     }
 

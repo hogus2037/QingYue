@@ -7,6 +7,12 @@ struct ReaderLaunchTarget: Identifiable, Hashable {
     let initialChapterId: String?
 }
 
+struct IncomingBannerMessage: Identifiable, Equatable {
+    let id = UUID()
+    let text: String
+    let isError: Bool
+}
+
 @MainActor
 @Observable
 final class AppContainer {
@@ -20,6 +26,8 @@ final class AppContainer {
 
     var activeReaderTarget: ReaderLaunchTarget?
     var bookshelfRefreshToken = UUID()
+    var sourcesRefreshToken = UUID()
+    var incomingBanner: IncomingBannerMessage?
     var cachedSearchVariants: [String: [SearchBookResult]] = [:]
 
     init() {
@@ -43,6 +51,43 @@ final class AppContainer {
 
     func notifyBookshelfChanged() {
         bookshelfRefreshToken = UUID()
+    }
+
+    func notifySourcesChanged() {
+        sourcesRefreshToken = UUID()
+    }
+
+    func handleIncomingURL(_ url: URL) async {
+        let bookRepo = self.bookRepo
+        let backupService = self.backupService
+        let outcome = await Task.detached(priority: .userInitiated) {
+            await IncomingURLHandler.handle(url: url, bookRepo: bookRepo, backupService: backupService)
+        }.value
+
+        switch outcome {
+        case .importedBook(let book):
+            notifyBookshelfChanged()
+            let unit = book.isFixedPageLocalBook ? "页" : "章"
+            showIncomingBanner("已导入《\(book.title)》（共 \(book.totalChapters) \(unit)）", isError: false)
+            openReader(book: book)
+        case .importedBackup(let report):
+            notifyBookshelfChanged()
+            notifySourcesChanged()
+            showIncomingBanner(report.summaryText, isError: false)
+        case .failed(let message):
+            showIncomingBanner(message, isError: true)
+        }
+    }
+
+    func showIncomingBanner(_ text: String, isError: Bool) {
+        let msg = IncomingBannerMessage(text: text, isError: isError)
+        incomingBanner = msg
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3.6))
+            if self?.incomingBanner?.id == msg.id {
+                self?.incomingBanner = nil
+            }
+        }
     }
 
     func openReader(book: BookRecord, chapterId: String? = nil, candidateSources: [SearchBookResult]? = nil) {

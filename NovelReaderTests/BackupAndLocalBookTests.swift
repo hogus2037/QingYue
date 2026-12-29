@@ -356,4 +356,68 @@ final class BackupAndLocalBookTests: XCTestCase {
         XCTAssertEqual(reader.pageEntries.map(\.path), ["p2.png", "p10.png"])
         XCTAssertTrue(reader.comicInfo?.isMangaRightToLeft == true)
     }
+
+    func testIncomingFileURLHandlesBookAndJSON() async throws {
+        let db = try DatabaseManager.makeInMemory()
+        let bookRepo = BookRepository(database: db)
+        let sourceRepo = SourceRepository(database: db)
+        let backupService = BackupService(bookRepo: bookRepo, sourceRepo: sourceRepo)
+
+        // 1. Incoming TXT file via Open-In
+        let txtURL = FileManager.default.temporaryDirectory.appendingPathComponent("跨应用测试书.txt")
+        let txtContent = "第一章 初见\n微风拂过青石板路。\n\n第二章 远行\n夕阳西下，孤帆远影。"
+        try Data(txtContent.utf8).write(to: txtURL)
+        defer { try? FileManager.default.removeItem(at: txtURL) }
+
+        let bookOutcome = await IncomingURLHandler.handle(url: txtURL, bookRepo: bookRepo, backupService: backupService)
+        if case .importedBook(let book) = bookOutcome {
+            XCTAssertEqual(book.title, "跨应用测试书")
+            XCTAssertEqual(book.totalChapters, 2)
+        } else {
+            XCTFail("Expected .importedBook outcome")
+        }
+
+        // 2. Incoming Legado bookSource JSON via Open-In
+        let jsonURL = FileManager.default.temporaryDirectory.appendingPathComponent("shared-sources.json")
+        let sourceJSON = """
+        [{"bookSourceName":"跨应用分享源","bookSourceUrl":"https://shared.example.com","searchUrl":"/s?q={{key}}","ruleSearch":{"bookList":".item","name":"a@text","bookUrl":"a@href"}}]
+        """
+        try Data(sourceJSON.utf8).write(to: jsonURL)
+        defer { try? FileManager.default.removeItem(at: jsonURL) }
+
+        let jsonOutcome = await IncomingURLHandler.handle(url: jsonURL, bookRepo: bookRepo, backupService: backupService)
+        if case .importedBackup(let report) = jsonOutcome {
+            XCTAssertEqual(report.formatLabel, "Legado 书源")
+            XCTAssertEqual(report.sourcesImported, 1)
+        } else {
+            XCTFail("Expected .importedBackup outcome")
+        }
+
+        // 3. Incoming exploded (unzipped) .epub directory bundle (as shared by Apple Books)
+        let epubDir = FileManager.default.temporaryDirectory.appendingPathComponent("BooksShared.epub", isDirectory: true)
+        let metaInf = epubDir.appendingPathComponent("META-INF", isDirectory: true)
+        let oebps = epubDir.appendingPathComponent("OEBPS", isDirectory: true)
+        try FileManager.default.createDirectory(at: metaInf, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: oebps, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: epubDir) }
+
+        try Data("""
+        <?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>
+        """.utf8).write(to: metaInf.appendingPathComponent("container.xml"))
+        try Data("""
+        <?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>图书分享样书</dc:title><dc:creator>测试作者</dc:creator></metadata><manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>
+        """.utf8).write(to: oebps.appendingPathComponent("content.opf"))
+        try Data("""
+        <html><body><h1>第一章 启程</h1><p>这是从 Apple Books 分享出来的解包 EPUB 目录测试正文内容，用于验证跨应用导入。</p></body></html>
+        """.utf8).write(to: oebps.appendingPathComponent("c1.xhtml"))
+
+        let dirOutcome = await IncomingURLHandler.handle(url: epubDir, bookRepo: bookRepo, backupService: backupService)
+        if case .importedBook(let book) = dirOutcome {
+            XCTAssertEqual(book.title, "图书分享样书")
+            XCTAssertEqual(book.author, "测试作者")
+            XCTAssertEqual(book.totalChapters, 1)
+        } else {
+            XCTFail("Expected .importedBook outcome for exploded .epub directory")
+        }
+    }
 }

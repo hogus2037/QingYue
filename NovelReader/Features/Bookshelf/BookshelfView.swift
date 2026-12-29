@@ -516,6 +516,11 @@ struct BookshelfView: View {
             } label: {
                 Label("清理本书缓存", systemImage: "trash.circle")
             }
+        } else if let shareFileURL = item.book.localPDFFileURL ?? item.book.localCBZFileURL,
+                  FileManager.default.fileExists(atPath: shareFileURL.path) {
+            ShareLink(item: shareFileURL) {
+                Label("分享原文件", systemImage: "square.and.arrow.up")
+            }
         }
         Button(role: .destructive) {
             clearUpdateBadge(for: item.book.id)

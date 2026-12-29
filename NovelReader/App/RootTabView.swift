@@ -51,6 +51,40 @@ struct RootTabView: View {
             let dark = TypographyConfig.load().theme.isDark
             if dark != prefersDark { prefersDark = dark }
         }
+        .onOpenURL { url in
+            Task {
+                await container.handleIncomingURL(url)
+            }
+        }
+        .overlay(alignment: .top) {
+            if let banner = container.incomingBanner {
+                HStack(spacing: 8) {
+                    Image(systemName: banner.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(banner.isError ? .red : .green)
+                    Text(banner.text)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button {
+                        withAnimation { container.incomingBanner = nil }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: container.incomingBanner?.id)
         .fullScreenCover(item: $container.activeReaderTarget) { target in
             Group {
                 if target.book.isLocalPDF {
