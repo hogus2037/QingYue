@@ -1,5 +1,6 @@
 import BookFormatKit
 import Foundation
+import UIKit
 
 enum IncomingURLOutcome: Sendable {
     case importedBook(BookRecord)
@@ -7,9 +8,16 @@ enum IncomingURLOutcome: Sendable {
     case failed(String)
 }
 
-/// Handles files shared into QingYue via iOS "Open In / Share Sheet" (`CFBundleDocumentTypes`)
-/// as well as `qingyue://import?url=...` deep links.
+/// Handles files shared into QingYue via iOS "Open In / Share Sheet" (`CFBundleDocumentTypes`),
+/// `QingYueShareExtension` handoff, and `qingyue://import?url=...` deep links.
 enum IncomingURLHandler {
+    private static let shareMetaPasteboardType = "org.qingyue.share.meta"
+    private static let shareDataPasteboardType = "org.qingyue.share.data"
+
+    private struct SharePayloadMeta: Codable {
+        let token: String
+        let filename: String
+    }
 
     static func handle(
         url: URL,
@@ -21,10 +29,38 @@ enum IncomingURLHandler {
         }
 
         if url.scheme?.lowercased() == "qingyue" {
-            return await handleCustomScheme(url, backupService: backupService)
+            return await handleCustomScheme(url, bookRepo: bookRepo, backupService: backupService)
         }
 
         return .failed("不支持的打开链接：\(url.absoluteString)")
+    }
+
+    /// Consumes a file staged by `QingYueShareExtension` via zero-entitlement local pasteboard handoff.
+    /// Calls `UIPasteboard.general.contains(pasteboardTypes:)` first so normal app launches never touch the clipboard.
+    static func drainPendingSharedInbox(
+        token: String? = nil,
+        bookRepo: BookRepository,
+        backupService: BackupService
+    ) -> [IncomingURLOutcome] {
+        let pb = UIPasteboard.general
+        guard pb.contains(pasteboardTypes: [shareMetaPasteboardType]),
+              let metaData = pb.data(forPasteboardType: shareMetaPasteboardType),
+              let meta = try? JSONDecoder().decode(SharePayloadMeta.self, from: metaData) else {
+            return []
+        }
+
+        if let token, !token.isEmpty, meta.token != token {
+            return []
+        }
+
+        guard let payloadData = pb.data(forPasteboardType: shareDataPasteboardType), !payloadData.isEmpty else {
+            pb.items = []
+            return [.failed("未能读取分享文件数据")]
+        }
+
+        // Clear temporary handoff item immediately so it is never imported twice
+        pb.items = []
+        return [handleRawData(payloadData, filename: meta.filename, bookRepo: bookRepo, backupService: backupService)]
     }
 
     // MARK: - File Open-In
@@ -52,18 +88,30 @@ enum IncomingURLHandler {
                 data = try Data(contentsOf: url)
             }
 
+            return handleRawData(data, filename: url.lastPathComponent, bookRepo: bookRepo, backupService: backupService)
+        } catch {
+            return .failed("导入「\(url.lastPathComponent)」失败：\(error.localizedDescription)")
+        }
+    }
+
+    private static func handleRawData(
+        _ data: Data,
+        filename: String,
+        bookRepo: BookRepository,
+        backupService: BackupService
+    ) -> IncomingURLOutcome {
+        let ext = URL(fileURLWithPath: filename).pathExtension.lowercased()
+        do {
             if ext == "json" {
                 let report = try backupService.importSmartData(data)
                 return .importedBackup(report)
             }
 
-            // Support .txt / .text / .epub / .pdf / .cbz (and magic-byte sniffed files)
             if ["txt", "text", "epub", "pdf", "cbz", ""].contains(ext) {
-                let book = try LocalBookImporter.importData(data, filename: url.lastPathComponent, bookRepo: bookRepo)
+                let book = try LocalBookImporter.importData(data, filename: filename, bookRepo: bookRepo)
                 return .importedBook(book)
             }
 
-            // Last-chance JSON check if another app stripped .json extension
             if let trimmedFirst = data.first(where: { ![0x20, 0x09, 0x0A, 0x0D, 0xEF, 0xBB, 0xBF].contains($0) }),
                trimmedFirst == UInt8(ascii: "{") || trimmedFirst == UInt8(ascii: "[") {
                 if let report = try? backupService.importSmartData(data) {
@@ -73,7 +121,7 @@ enum IncomingURLHandler {
 
             return .failed("暂不支持 .\(ext) 文件，目前支持 TXT、EPUB、PDF、CBZ 和 JSON（书源/备份）")
         } catch {
-            return .failed("导入「\(url.lastPathComponent)」失败：\(error.localizedDescription)")
+            return .failed("导入「\(filename)」失败：\(error.localizedDescription)")
         }
     }
 
@@ -112,16 +160,30 @@ enum IncomingURLHandler {
         try? FileManager.default.removeItem(at: url)
     }
 
-    // MARK: - Deep Link (`qingyue://import?url=...` / `qingyue://import/bookSource?src=...`)
+    // MARK: - Deep Link (`qingyue://inbox?token=...` / `qingyue://import?url=...`)
 
     private static func handleCustomScheme(
         _ url: URL,
+        bookRepo: BookRepository,
         backupService: BackupService
     ) async -> IncomingURLOutcome {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return .failed("链接格式无效")
         }
         let host = (components.host ?? "").lowercased()
+
+        if host == "inbox" || host == "share-inbox" {
+            let token = components.queryItems?.first(where: { $0.name == "token" })?.value
+            let outcomes = drainPendingSharedInbox(token: token, bookRepo: bookRepo, backupService: backupService)
+            if let bookOutcome = outcomes.first(where: { if case .importedBook = $0 { return true }; return false }) {
+                return bookOutcome
+            }
+            if let first = outcomes.first {
+                return first
+            }
+            return .failed("未找到待导入的共享文件")
+        }
+
         guard host == "import" else {
             return .failed("未支持的指令：\(host)")
         }

@@ -76,7 +76,7 @@ jobs:
           rm -rf "${STAGE_DIR}"
           mkdir -p "${STAGE_DIR}/Payload"
           cp -R "${APP_PATH}" "${STAGE_DIR}/Payload/NovelReader.app"
-          rm -rf "${STAGE_DIR}/Payload/NovelReader.app/_CodeSignature"
+          find "${STAGE_DIR}/Payload/NovelReader.app" -name "_CodeSignature" -type d -exec rm -rf {} +
 
           IPA_NAME="${{ steps.meta.outputs.ipa_name }}"
           (cd "${STAGE_DIR}" && zip -qry "../${IPA_NAME}" Payload)

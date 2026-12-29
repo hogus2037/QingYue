@@ -12,6 +12,7 @@
 		A10000412F00000100000001 /* LegadoKit in Frameworks */ = {isa = PBXBuildFile; productRef = A10000402F00000100000001 /* LegadoKit */; };
 		A10000432F00000100000001 /* LegadoJSKit in Frameworks */ = {isa = PBXBuildFile; productRef = A10000422F00000100000001 /* LegadoJSKit */; };
 		A10000452F00000100000001 /* BookFormatKit in Frameworks */ = {isa = PBXBuildFile; productRef = A10000442F00000100000001 /* BookFormatKit */; };
+		A100006C2F00000100000001 /* QingYueShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000612F00000100000001 /* QingYueShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -22,11 +23,33 @@
 			remoteGlobalIDString = A10000102F00000100000001;
 			remoteInfo = NovelReader;
 		};
+		A100006A2F00000100000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000012F00000100000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000602F00000100000001;
+			remoteInfo = QingYueShareExtension;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A100006D2F00000100000001 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A100006C2F00000100000001 /* QingYueShareExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		A10000112F00000100000001 /* NovelReader.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NovelReader.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000212F00000100000001 /* NovelReaderTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NovelReaderTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000612F00000100000001 /* QingYueShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = QingYueShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000502F00000100000001 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Signing.xcconfig; path = Config/Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -37,6 +60,13 @@
 				Info.plist,
 			);
 			target = A10000102F00000100000001 /* NovelReader */;
+		};
+		A10000632F00000100000001 /* Exceptions for "QingYueShareExtension" folder in "QingYueShareExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = A10000602F00000100000001 /* QingYueShareExtension */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -52,6 +82,14 @@
 		A10000222F00000100000001 /* NovelReaderTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = NovelReaderTests;
+			sourceTree = "<group>";
+		};
+		A10000622F00000100000001 /* QingYueShareExtension */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				A10000632F00000100000001 /* Exceptions for "QingYueShareExtension" folder in "QingYueShareExtension" target */,
+			);
+			path = QingYueShareExtension;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -76,6 +114,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000652F00000100000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -84,6 +129,7 @@
 			children = (
 				A10000502F00000100000001 /* Signing.xcconfig */,
 				A10000122F00000100000001 /* NovelReader */,
+				A10000622F00000100000001 /* QingYueShareExtension */,
 				A10000222F00000100000001 /* NovelReaderTests */,
 				A10000072F00000100000001 /* Products */,
 			);
@@ -94,6 +140,7 @@
 			children = (
 				A10000112F00000100000001 /* NovelReader.app */,
 				A10000212F00000100000001 /* NovelReaderTests.xctest */,
+				A10000612F00000100000001 /* QingYueShareExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -108,10 +155,12 @@
 				A10000142F00000100000001 /* Sources */,
 				A10000132F00000100000001 /* Frameworks */,
 				A10000192F00000100000001 /* Resources */,
+				A100006D2F00000100000001 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A100006B2F00000100000001 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A10000122F00000100000001 /* NovelReader */,
@@ -149,6 +198,26 @@
 			productReference = A10000212F00000100000001 /* NovelReaderTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		A10000602F00000100000001 /* QingYueShareExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000672F00000100000001 /* Build configuration list for PBXNativeTarget "QingYueShareExtension" */;
+			buildPhases = (
+				A10000642F00000100000001 /* Sources */,
+				A10000652F00000100000001 /* Frameworks */,
+				A10000662F00000100000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A10000622F00000100000001 /* QingYueShareExtension */,
+			);
+			name = QingYueShareExtension;
+			productName = QingYueShareExtension;
+			productReference = A10000612F00000100000001 /* QingYueShareExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -165,6 +234,9 @@
 					A10000202F00000100000001 = {
 						CreatedOnToolsVersion = 27.3;
 						TestTargetID = A10000102F00000100000001;
+					};
+					A10000602F00000100000001 = {
+						CreatedOnToolsVersion = 27.3;
 					};
 				};
 			};
@@ -191,6 +263,7 @@
 			targets = (
 				A10000102F00000100000001 /* NovelReader */,
 				A10000202F00000100000001 /* NovelReaderTests */,
+				A10000602F00000100000001 /* QingYueShareExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -204,6 +277,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A10000282F00000100000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000662F00000100000001 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -227,6 +307,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000642F00000100000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -234,6 +321,11 @@
 			isa = PBXTargetDependency;
 			target = A10000102F00000100000001 /* NovelReader */;
 			targetProxy = A10000242F00000100000001 /* PBXContainerItemProxy */;
+		};
+		A100006B2F00000100000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000602F00000100000001 /* QingYueShareExtension */;
+			targetProxy = A100006A2F00000100000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -456,6 +548,60 @@
 			};
 			name = Release;
 		};
+		A10000682F00000100000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = QingYueShareExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "轻阅";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(QINGYUE_BUNDLE_ID).ShareExtension";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A10000692F00000100000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = QingYueShareExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "轻阅";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(QINGYUE_BUNDLE_ID).ShareExtension";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -482,6 +628,15 @@
 			buildConfigurations = (
 				A10000292F00000100000001 /* Debug */,
 				A100002A2F00000100000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000672F00000100000001 /* Build configuration list for PBXNativeTarget "QingYueShareExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000682F00000100000001 /* Debug */,
+				A10000692F00000100000001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

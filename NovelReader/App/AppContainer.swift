@@ -63,7 +63,25 @@ final class AppContainer {
         let outcome = await Task.detached(priority: .userInitiated) {
             await IncomingURLHandler.handle(url: url, bookRepo: bookRepo, backupService: backupService)
         }.value
+        applyIncomingOutcome(outcome)
+    }
 
+    /// Picks up any files staged by `QingYueShareExtension` if the user switched back to QingYue manually.
+    func drainPendingShareExtensionInbox() async {
+        let bookRepo = self.bookRepo
+        let backupService = self.backupService
+        let outcomes = await Task.detached(priority: .userInitiated) {
+            IncomingURLHandler.drainPendingSharedInbox(bookRepo: bookRepo, backupService: backupService)
+        }.value
+        guard !outcomes.isEmpty else { return }
+        if let bookOutcome = outcomes.first(where: { if case .importedBook = $0 { return true }; return false }) {
+            applyIncomingOutcome(bookOutcome)
+        } else if let first = outcomes.first {
+            applyIncomingOutcome(first)
+        }
+    }
+
+    private func applyIncomingOutcome(_ outcome: IncomingURLOutcome) {
         switch outcome {
         case .importedBook(let book):
             notifyBookshelfChanged()

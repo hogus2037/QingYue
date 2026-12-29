@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootTabView: View {
     @Environment(AppContainer.self) private var container
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab = RootTabView.debugInitialTab
     /// App-wide appearance mirrors the reader background theme: 夜间 → dark, everything else → light.
     @State private var prefersDark = TypographyConfig.load().theme.isDark
@@ -55,6 +56,14 @@ struct RootTabView: View {
             Task {
                 await container.handleIncomingURL(url)
             }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await container.drainPendingShareExtensionInbox() }
+            }
+        }
+        .task {
+            await container.drainPendingShareExtensionInbox()
         }
         .overlay(alignment: .top) {
             if let banner = container.incomingBanner {
