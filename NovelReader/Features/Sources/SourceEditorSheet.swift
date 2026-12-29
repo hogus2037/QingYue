@@ -178,8 +178,120 @@ struct SourceEditorSheet: View {
 
     // MARK: - Form Editor
 
+    private var liveCompatibilityReport: BookSourceCompatibilityReport? {
+        guard let draft = try? buildCurrentDraft(validateRequired: false),
+              let legado = draft.decodedLegadoSource() else {
+            return nil
+        }
+        return BookSourceCompatibilityChecker.check(legado)
+    }
+
+    @ViewBuilder
+    private var compatibilitySection: some View {
+        if let report = liveCompatibilityReport {
+            Section("兼容性预检") {
+                HStack(spacing: 8) {
+                    Image(systemName: compatIcon(for: report.level))
+                        .foregroundStyle(compatColor(for: report.level))
+                    Text(compatTitle(for: report.level))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(compatColor(for: report.level))
+                    Spacer(minLength: 8)
+                    let tags = compatFeatureSummary(report.features)
+                    if !tags.isEmpty {
+                        Text(tags)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                ForEach(Array(report.issues.prefix(4).enumerated()), id: \.offset) { _, issue in
+                    HStack(alignment: .top, spacing: 8) {
+                        Circle()
+                            .fill(issue.severity == .error ? Color.red : Color.orange)
+                            .frame(width: 6, height: 6)
+                            .padding(.top, 5)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(issue.field)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                            Text(localizedIssueMessage(issue))
+                                .font(.caption)
+                                .foregroundStyle(.primary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func compatIcon(for level: BookSourceCompatibilityLevel) -> String {
+        switch level {
+        case .compatible: return "checkmark.seal.fill"
+        case .partial: return "exclamationmark.triangle.fill"
+        case .unsupported: return "xmark.octagon.fill"
+        }
+    }
+
+    private func compatColor(for level: BookSourceCompatibilityLevel) -> Color {
+        switch level {
+        case .compatible: return .green
+        case .partial: return .orange
+        case .unsupported: return .red
+        }
+    }
+
+    private func compatTitle(for level: BookSourceCompatibilityLevel) -> String {
+        switch level {
+        case .compatible: return "完全兼容"
+        case .partial: return "部分兼容"
+        case .unsupported: return "暂不支持"
+        }
+    }
+
+    private func compatFeatureSummary(_ features: [BookSourceFeature]) -> String {
+        let map: [BookSourceFeature: String] = [
+            .xpath: "XPath",
+            .jsonPath: "JSONPath",
+            .putGetVariables: "@put/@get",
+            .orgJsoupShim: "org.jsoup",
+            .javascript: "JS",
+            .postRequest: "POST",
+            .customCharset: "Charset",
+            .webView: "WebView",
+            .login: "登录",
+            .explore: "发现"
+        ]
+        let picked = features.compactMap { map[$0] }
+        return picked.prefix(4).joined(separator: " · ")
+    }
+
+    private func localizedIssueMessage(_ issue: BookSourceCompatibilityIssue) -> String {
+        switch issue.code {
+        case "missing_name": return "未填写书源名称"
+        case "missing_url": return "未填写书源网址"
+        case "non_text_source": return "非文字小说源（音频/图片/文件）暂不支持"
+        case "no_entry_url": return "未配置搜索地址或发现地址"
+        case "missing_search_url": return "未配置搜索地址（仅发现源）"
+        case "unsupported_data_uri": return "暂不支持 data: 协议搜索地址"
+        case "requires_webview": return "需要 WebView 渲染通道"
+        case "requires_login": return "站点配置了登录页，可能需要手动登录 Cookie"
+        case "missing_search_list": return "搜索结果列表规则（bookList）为空"
+        case "missing_search_name": return "搜索书名规则（name）为空"
+        case "missing_search_book_url": return "搜索详情链接规则（bookUrl）为空"
+        case "missing_toc_list": return "目录列表规则（chapterList）为空"
+        case "missing_content_rule": return "正文规则（content）为空"
+        case "unsupported_java_reflection": return "脚本依赖 Android/JVM 反射类，iOS 端不支持"
+        case "interactive_browser_api": return "调用了交互式浏览器脚本接口"
+        default: return issue.message
+        }
+    }
+
     private var formEditor: some View {
         Form {
+            compatibilitySection
+
             Section("基本信息") {
                 labeledField("书源名称", text: $name, placeholder: "例如：示例书源")
                 labeledField("书源网址", text: $sourceUrl, placeholder: "https://example.com", keyboard: .URL)

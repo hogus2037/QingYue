@@ -540,11 +540,9 @@ final class SourcesStore {
               !searchUrl.isEmpty else {
             return .failed("未配置搜索规则")
         }
-        if searchUrl.hasPrefix("data:") {
-            return .failed("暂不支持 data: 协议源")
-        }
-        if let unsupported = LegadoJSRuntime.detectUnsupportedJavaReflection(in: searchUrl) {
-            return .failed("依赖 Android 类（\(unsupported)）")
+        let compat = BookSourceCompatibilityChecker.check(legado)
+        if let blocking = compat.issues.first(where: { $0.severity == .error }) {
+            return .failed(Self.shortBlockingReason(for: blocking))
         }
 
         // Prefer the source's own checkKeyWord (e.g. light-novel / romance / English sites that don't index "凡人").
@@ -597,6 +595,21 @@ final class SourcesStore {
         } catch {
             reportSpike(stage: "error")
             return .failed(error.localizedDescription)
+        }
+    }
+
+    private static func shortBlockingReason(for issue: BookSourceCompatibilityIssue) -> String {
+        switch issue.code {
+        case "unsupported_data_uri":
+            return "暂不支持 data: 协议源"
+        case "unsupported_java_reflection":
+            return "\(issue.field) 依赖 Android 类"
+        case "non_text_source":
+            return "非文字小说源"
+        case "no_entry_url":
+            return "未配置搜索或发现地址"
+        default:
+            return issue.message
         }
     }
 }
@@ -1487,6 +1500,7 @@ private struct SourceImportSheet: View {
 
     @State private var importURLText = ""
     @State private var importJSONText = ""
+    @State private var skipUnsupported = true
     @State private var isImporting = false
     @State private var importMessage: String?
     @State private var showFileImporter = false
@@ -1529,6 +1543,9 @@ private struct SourceImportSheet: View {
                                 .stroke(Color.secondary.opacity(0.3))
                         )
                 }
+
+                Toggle("自动跳过不兼容源（Android 反射 / 非文字）", isOn: $skipUnsupported)
+                    .font(.footnote)
 
                 if isImporting {
                     HStack(spacing: 8) {
@@ -1587,14 +1604,15 @@ private struct SourceImportSheet: View {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let repo = container.sourceRepo
+        let skipFlag = skipUnsupported
         do {
             let data = try Data(contentsOf: url)
             let report = try await Task.detached(priority: .userInitiated) {
-                try repo.importLegadoData(data)
+                try repo.importLegadoData(data, skipUnsupported: skipFlag)
             }.value
-            importMessage = "成功导入 \(report.imported) 个书源（跳过 \(report.skipped)）"
+            importMessage = Self.formatImportSummary(report)
             onImported()
-            try? await Task.sleep(for: .milliseconds(600))
+            try? await Task.sleep(for: .milliseconds(1200))
             dismiss()
         } catch {
             importMessage = "文件导入失败：\(error.localizedDescription)"
@@ -1619,6 +1637,7 @@ private struct SourceImportSheet: View {
         }
 
         let repo = container.sourceRepo
+        let skipFlag = skipUnsupported
         do {
             let report: SourceRepository.ImportReport
             if let urlStr = candidateURLString {
@@ -1634,7 +1653,7 @@ private struct SourceImportSheet: View {
                     return
                 }
                 report = try await Task.detached(priority: .userInitiated) {
-                    try repo.importLegadoData(data)
+                    try repo.importLegadoData(data, skipUnsupported: skipFlag)
                 }.value
             } else {
                 guard let data = jsonField.data(using: .utf8) else {
@@ -1642,18 +1661,28 @@ private struct SourceImportSheet: View {
                     return
                 }
                 report = try await Task.detached(priority: .userInitiated) {
-                    try repo.importLegadoData(data)
+                    try repo.importLegadoData(data, skipUnsupported: skipFlag)
                 }.value
             }
 
-            let skipNote = report.skipped > 0 ? "（跳过 \(report.skipped) 条非文字/无效源）" : ""
-            importMessage = "成功导入 \(report.imported) 个书源\(skipNote)"
+            importMessage = Self.formatImportSummary(report)
             onImported()
-            try? await Task.sleep(for: .milliseconds(700))
+            try? await Task.sleep(for: .milliseconds(1200))
             dismiss()
         } catch {
             importMessage = "导入失败：\(error.localizedDescription)"
         }
+    }
+
+    private static func formatImportSummary(_ report: SourceRepository.ImportReport) -> String {
+        var details: [String] = []
+        if report.compatibleCount > 0 { details.append("兼容 \(report.compatibleCount)") }
+        if report.partialCount > 0 { details.append("需登录/WV \(report.partialCount)") }
+        if report.unsupportedCount > 0 { details.append("不兼容 \(report.unsupportedCount)") }
+        if report.skippedUnsupported > 0 { details.append("已跳过不兼容 \(report.skippedUnsupported)") }
+        if report.skipped > 0 { details.append("已跳过无效/非文字 \(report.skipped)") }
+        let suffix = details.isEmpty ? "" : "（\(details.joined(separator: " · "))）"
+        return "成功导入 \(report.imported) 个书源\(suffix)"
     }
 }
 

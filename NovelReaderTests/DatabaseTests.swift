@@ -158,4 +158,33 @@ final class DatabaseTests: XCTestCase {
         XCTAssertNil(refetchedB?.persistedTestStatus)
         XCTAssertNil(refetchedB?.lastTestError)
     }
+
+    func testImportLegadoDataCompatibilitySkip() throws {
+        let db = try DatabaseManager.makeInMemory()
+        let sourceRepo = SourceRepository(database: db)
+
+        let json = """
+        [
+          {
+            "bookSourceName": "正常源",
+            "bookSourceUrl": "https://ok.example.com/",
+            "searchUrl": "/search?q={{key}}",
+            "ruleSearch": { "bookList": ".item", "name": "a@text", "bookUrl": "a@href" },
+            "ruleToc": { "chapterList": "dd" },
+            "ruleContent": { "content": "#body@html" }
+          },
+          {
+            "bookSourceName": "Android反射源",
+            "bookSourceUrl": "https://jvm.example.com/",
+            "searchUrl": "@js:Packages.java.lang.System.currentTimeMillis()"
+          }
+        ]
+        """
+
+        let report = try sourceRepo.importLegadoData(Data(json.utf8), skipUnsupported: true)
+        XCTAssertEqual(report.imported, 1)
+        XCTAssertEqual(report.compatibleCount, 1)
+        XCTAssertEqual(report.skippedUnsupported, 1)
+        XCTAssertEqual(try sourceRepo.fetchAllSources().count, 1)
+    }
 }

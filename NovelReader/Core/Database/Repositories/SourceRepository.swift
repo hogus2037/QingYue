@@ -65,19 +65,39 @@ final class SourceRepository: @unchecked Sendable {
     struct ImportReport: Sendable {
         let imported: Int
         let skipped: Int
+        let skippedUnsupported: Int
+        let compatibleCount: Int
+        let partialCount: Int
+        let unsupportedCount: Int
+
+        init(
+            imported: Int,
+            skipped: Int,
+            skippedUnsupported: Int = 0,
+            compatibleCount: Int = 0,
+            partialCount: Int = 0,
+            unsupportedCount: Int = 0
+        ) {
+            self.imported = imported
+            self.skipped = skipped
+            self.skippedUnsupported = skippedUnsupported
+            self.compatibleCount = compatibleCount
+            self.partialCount = partialCount
+            self.unsupportedCount = unsupportedCount
+        }
     }
 
-    func importLegadoJSON(_ jsonString: String) throws -> Int {
+    func importLegadoJSON(_ jsonString: String, skipUnsupported: Bool = false) throws -> Int {
         let cleaned = jsonString
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "\u{FEFF}", with: "")
         guard let data = cleaned.data(using: .utf8) else {
             throw NSError(domain: "SourceImport", code: 1, userInfo: [NSLocalizedDescriptionKey: "无效的 UTF-8 文本"])
         }
-        return try importLegadoData(data).imported
+        return try importLegadoData(data, skipUnsupported: skipUnsupported).imported
     }
 
-    func importLegadoData(_ data: Data) throws -> ImportReport {
+    func importLegadoData(_ data: Data, skipUnsupported: Bool = false) throws -> ImportReport {
         // Strip UTF-8 BOM if present
         var rawData = data
         if rawData.count >= 3 && rawData[0] == 0xEF && rawData[1] == 0xBB && rawData[2] == 0xBF {
@@ -101,9 +121,14 @@ final class SourceRepository: @unchecked Sendable {
         }
 
         let now = Date().timeIntervalSince1970
+        let decoder = JSONDecoder()
         var records: [BookSourceRecord] = []
         records.reserveCapacity(rawItems.count)
         var skipped = 0
+        var skippedUnsupported = 0
+        var compatibleCount = 0
+        var partialCount = 0
+        var unsupportedCount = 0
 
         func stringVal(_ v: Any?) -> String? {
             if let s = v as? String { return s }
@@ -131,7 +156,6 @@ final class SourceRepository: @unchecked Sendable {
                 continue
             }
 
-            // Skip non-text sources (e.g. audio=1, image/comic=2) only if explicitly non-text? Keep all bookSourceType == 0 or nil
             let sourceType = intVal(dict["bookSourceType"]) ?? 0
             if sourceType != 0 {
                 skipped += 1
@@ -142,6 +166,19 @@ final class SourceRepository: @unchecked Sendable {
                   let rawJson = String(data: itemData, encoding: .utf8) else {
                 skipped += 1
                 continue
+            }
+
+            if let legado = try? decoder.decode(LegadoBookSource.self, from: itemData) {
+                let compat = BookSourceCompatibilityChecker.check(legado)
+                if skipUnsupported && compat.level == .unsupported {
+                    skippedUnsupported += 1
+                    continue
+                }
+                switch compat.level {
+                case .compatible: compatibleCount += 1
+                case .partial: partialCount += 1
+                case .unsupported: unsupportedCount += 1
+                }
             }
 
             let searchUrl = stringVal(dict["searchUrl"]) ?? ""
@@ -170,7 +207,8 @@ final class SourceRepository: @unchecked Sendable {
         }
 
         guard !records.isEmpty else {
-            throw NSError(domain: "SourceImport", code: 4, userInfo: [NSLocalizedDescriptionKey: "没有可导入的文字小说书源（已跳过 \(skipped) 条）"])
+            let totalSkipped = skipped + skippedUnsupported
+            throw NSError(domain: "SourceImport", code: 4, userInfo: [NSLocalizedDescriptionKey: "没有可导入的文字小说书源（已跳过 \(totalSkipped) 条）"])
         }
 
         try writer.write { db in
@@ -178,7 +216,14 @@ final class SourceRepository: @unchecked Sendable {
                 try record.save(db)
             }
         }
-        return ImportReport(imported: records.count, skipped: skipped)
+        return ImportReport(
+            imported: records.count,
+            skipped: skipped,
+            skippedUnsupported: skippedUnsupported,
+            compatibleCount: compatibleCount,
+            partialCount: partialCount,
+            unsupportedCount: unsupportedCount
+        )
     }
 
     func setEnabled(id: String, enabled: Bool) throws {

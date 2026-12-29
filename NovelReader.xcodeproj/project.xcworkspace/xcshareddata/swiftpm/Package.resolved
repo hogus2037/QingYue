@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/hogus2037/LegadoKit.git",
       "state" : {
-        "revision" : "653012deceef42cefd69fd9e495ab155c79a0639",
-        "version" : "0.2.0"
+        "revision" : "e0220839d2c29033c27ec0ea0681a72782585b0f",
+        "version" : "0.3.0"
       }
     },
     {
