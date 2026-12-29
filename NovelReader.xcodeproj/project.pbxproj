@@ -506,7 +506,7 @@
 			repositoryURL = "https://github.com/hogus2037/LegadoKit.git";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 0.1.2;
+				minimumVersion = 0.2.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

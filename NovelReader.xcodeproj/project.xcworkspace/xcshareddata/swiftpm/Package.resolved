@@ -11,12 +11,12 @@
       }
     },
     {
-      "identity": "legadokit",
-      "kind": "remoteSourceControl",
-      "location": "https://github.com/hogus2037/LegadoKit.git",
-      "state": {
-        "revision": "6cacc6802d03e398f0f5c10983e4f2557e8769a6",
-        "version": "0.1.2"
+      "identity" : "legadokit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/hogus2037/LegadoKit.git",
+      "state" : {
+        "revision" : "653012deceef42cefd69fd9e495ab155c79a0639",
+        "version" : "0.2.0"
       }
     },
     {

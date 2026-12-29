@@ -547,6 +547,12 @@ final class SourcesStore {
             return .failed("依赖 Android 类（\(unsupported)）")
         }
 
+        // Prefer the source's own checkKeyWord (e.g. light-novel / romance / English sites that don't index "凡人").
+        let sourceCheckWord = legado.ruleSearch?.checkKeyWord?
+            .components(separatedBy: "::").first?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let probeKeyword = (sourceCheckWord?.isEmpty == false) ? sourceCheckWord! : keyword
+
         let started = Date()
         let memBefore = BatchTestDiagnostics.footprintMB()
         func reportSpike(stage: String, hits: Int? = nil) {
@@ -556,7 +562,7 @@ final class SourcesStore {
             }
         }
         do {
-            let hits = try await contentService.search(keyword: keyword, sourceRecord: src, forceWebView: forceWebView)
+            let hits = try await contentService.search(keyword: probeKeyword, sourceRecord: src, forceWebView: forceWebView)
             reportSpike(stage: "search", hits: hits.count)
             let ms = max(1, Int(Date().timeIntervalSince(started) * 1000))
             guard let first = hits.first else {
