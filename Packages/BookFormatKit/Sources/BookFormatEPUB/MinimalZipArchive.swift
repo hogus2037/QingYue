@@ -1,43 +1,28 @@
+import BookFormatCore
 import Compression
 import Foundation
 
-/// Minimal pure-Swift ZIP archive reader (STORE + raw DEFLATE via Apple `Compression`)
-/// for zero-dependency EPUB parsing on iOS/macOS.
-struct MinimalZipArchive {
-    struct Entry {
-        let path: String
-        let compressionMethod: UInt16
-        let compressedSize: Int
-        let uncompressedSize: Int
-        let localHeaderOffset: Int
-    }
-
-    enum ZipError: LocalizedError {
-        case invalidArchive
-        case unsupportedCompression(UInt16)
-        case corruptEntry(String)
-
-        var errorDescription: String? {
-            switch self {
-            case .invalidArchive:
-                return "无效的 EPUB/ZIP 文件结构"
-            case .unsupportedCompression(let method):
-                return "不支持的 ZIP 压缩算法（method \(method)）"
-            case .corruptEntry(let path):
-                return "解压 EPUB 内部文件失败：\(path)"
-            }
-        }
+/// Minimal zero-dependency ZIP archive reader (STORE + raw DEFLATE via Apple `Compression`)
+/// for EPUB and CBZ container inspection.
+public struct MinimalZipArchive: Sendable {
+    public struct Entry: Hashable, Sendable {
+        public let path: String
+        public let compressionMethod: UInt16
+        public let compressedSize: Int
+        public let uncompressedSize: Int
+        public let localHeaderOffset: Int
     }
 
     private let data: Data
-    let entries: [Entry]
+    public let entries: [Entry]
     private let entryMap: [String: Entry]
 
-    init(data: Data) throws {
+    public init(data: Data) throws {
         self.data = data
-        guard data.count >= 22 else { throw ZipError.invalidArchive }
+        guard data.count >= 22 else {
+            throw BookFormatError.invalidArchive("文件过小，不是有效的 ZIP 容器")
+        }
 
-        // Locate End of Central Directory (signature 0x06054b50) scanning backward from EOF
         let maxSearch = min(data.count, 65_557)
         let searchStart = data.count - maxSearch
         var eocdOffset: Int?
@@ -53,12 +38,14 @@ struct MinimalZipArchive {
             pos -= 1
         }
 
-        guard let eocd = eocdOffset else { throw ZipError.invalidArchive }
+        guard let eocd = eocdOffset else {
+            throw BookFormatError.invalidArchive("找不到 ZIP 中央目录结束记录")
+        }
 
         let totalEntries = Int(Self.readUInt16(data, at: eocd + 10))
         let centralDirOffset = Int(Self.readUInt32(data, at: eocd + 16))
         guard centralDirOffset >= 0, centralDirOffset < data.count else {
-            throw ZipError.invalidArchive
+            throw BookFormatError.invalidArchive("ZIP 中央目录偏移无效")
         }
 
         var parsed: [Entry] = []
@@ -106,19 +93,18 @@ struct MinimalZipArchive {
         self.entryMap = map
     }
 
-    func entry(named path: String) -> Entry? {
-        let normalized = path
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            .removingPercentEncoding ?? path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    public func entry(named path: String) -> Entry? {
+        let stripped = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let normalized = stripped.removingPercentEncoding ?? stripped
         return entryMap[normalized] ?? entryMap[normalized.lowercased()]
     }
 
-    func readData(for entry: Entry) throws -> Data {
+    public func readData(for entry: Entry) throws -> Data {
         let offset = entry.localHeaderOffset
         guard offset >= 0,
               offset + 30 <= data.count,
               Self.readUInt32(data, at: offset) == 0x0403_4b50 else {
-            throw ZipError.corruptEntry(entry.path)
+            throw BookFormatError.invalidArchive("损坏的 ZIP 条目：\(entry.path)")
         }
 
         let nameLen = Int(Self.readUInt16(data, at: offset + 26))
@@ -126,26 +112,24 @@ struct MinimalZipArchive {
         let payloadStart = offset + 30 + nameLen + extraLen
         let payloadEnd = payloadStart + entry.compressedSize
         guard payloadStart >= 0, payloadEnd <= data.count else {
-            throw ZipError.corruptEntry(entry.path)
+            throw BookFormatError.invalidArchive("ZIP 条目长度越界：\(entry.path)")
         }
 
         let compressed = data.subdata(in: payloadStart..<payloadEnd)
         switch entry.compressionMethod {
-        case 0: // STORE
+        case 0:
             return compressed
-        case 8: // DEFLATE (raw RFC 1951 stream, directly decoded by COMPRESSION_ZLIB)
+        case 8:
             return try Self.inflateRawDeflate(compressed, expectedSize: entry.uncompressedSize, path: entry.path)
         default:
-            throw ZipError.unsupportedCompression(entry.compressionMethod)
+            throw BookFormatError.invalidArchive("不支持的 ZIP 压缩算法（method \(entry.compressionMethod)）")
         }
     }
 
-    func readData(named path: String) throws -> Data? {
+    public func readData(named path: String) throws -> Data? {
         guard let e = entry(named: path) else { return nil }
         return try readData(for: e)
     }
-
-    // MARK: - DEFLATE Decompression
 
     private static func inflateRawDeflate(_ compressed: Data, expectedSize: Int, path: String) throws -> Data {
         if compressed.isEmpty { return Data() }
@@ -166,7 +150,7 @@ struct MinimalZipArchive {
         )
         let initStatus = compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
         guard initStatus != COMPRESSION_STATUS_ERROR else {
-            throw ZipError.corruptEntry(path)
+            throw BookFormatError.invalidArchive("解压失败：\(path)")
         }
         defer { compression_stream_destroy(&stream) }
 
@@ -193,7 +177,7 @@ struct MinimalZipArchive {
                 if status == COMPRESSION_STATUS_END {
                     break
                 } else if status == COMPRESSION_STATUS_ERROR {
-                    throw ZipError.corruptEntry(path)
+                    throw BookFormatError.invalidArchive("DEFLATE 流损坏：\(path)")
                 } else if produced == 0 && stream.src_size == 0 {
                     break
                 }
@@ -202,9 +186,8 @@ struct MinimalZipArchive {
         return output
     }
 
-    // MARK: - Minimal Uncompressed ZIP Builder (useful for tests & packaging)
-
-    static func buildStoreArchive(entries: [(path: String, data: Data)]) -> Data {
+    /// Builds a valid uncompressed (STORE) ZIP archive in memory (useful for unit tests & packaging).
+    public static func buildStoreArchive(entries: [(path: String, data: Data)]) -> Data {
         var archive = Data()
         var centralDir = Data()
 
@@ -214,38 +197,36 @@ struct MinimalZipArchive {
             let crc = crc32(item.data)
             let size = UInt32(item.data.count)
 
-            // Local file header
             appendUInt32(&archive, 0x0403_4b50)
-            appendUInt16(&archive, 20) // version needed
-            appendUInt16(&archive, 0)  // flags
-            appendUInt16(&archive, 0)  // STORE
-            appendUInt16(&archive, 0)  // mod time
-            appendUInt16(&archive, 0)  // mod date
+            appendUInt16(&archive, 20)
+            appendUInt16(&archive, 0)
+            appendUInt16(&archive, 0)
+            appendUInt16(&archive, 0)
+            appendUInt16(&archive, 0)
             appendUInt32(&archive, crc)
             appendUInt32(&archive, size)
             appendUInt32(&archive, size)
             appendUInt16(&archive, UInt16(pathData.count))
-            appendUInt16(&archive, 0)  // extra len
+            appendUInt16(&archive, 0)
             archive.append(pathData)
             archive.append(item.data)
 
-            // Central directory header
             appendUInt32(&centralDir, 0x0201_4b50)
-            appendUInt16(&centralDir, 20) // version made by
-            appendUInt16(&centralDir, 20) // version needed
-            appendUInt16(&centralDir, 0)  // flags
-            appendUInt16(&centralDir, 0)  // STORE
-            appendUInt16(&centralDir, 0)  // mod time
-            appendUInt16(&centralDir, 0)  // mod date
+            appendUInt16(&centralDir, 20)
+            appendUInt16(&centralDir, 20)
+            appendUInt16(&centralDir, 0)
+            appendUInt16(&centralDir, 0)
+            appendUInt16(&centralDir, 0)
+            appendUInt16(&centralDir, 0)
             appendUInt32(&centralDir, crc)
             appendUInt32(&centralDir, size)
             appendUInt32(&centralDir, size)
             appendUInt16(&centralDir, UInt16(pathData.count))
-            appendUInt16(&centralDir, 0)  // extra len
-            appendUInt16(&centralDir, 0)  // comment len
-            appendUInt16(&centralDir, 0)  // disk start
-            appendUInt16(&centralDir, 0)  // internal attrs
-            appendUInt32(&centralDir, 0)  // external attrs
+            appendUInt16(&centralDir, 0)
+            appendUInt16(&centralDir, 0)
+            appendUInt16(&centralDir, 0)
+            appendUInt16(&centralDir, 0)
+            appendUInt32(&centralDir, 0)
             appendUInt32(&centralDir, localOffset)
             centralDir.append(pathData)
         }
@@ -254,7 +235,6 @@ struct MinimalZipArchive {
         let cdSize = UInt32(centralDir.count)
         archive.append(centralDir)
 
-        // End of central directory
         appendUInt32(&archive, 0x0605_4b50)
         appendUInt16(&archive, 0)
         appendUInt16(&archive, 0)
@@ -266,8 +246,6 @@ struct MinimalZipArchive {
 
         return archive
     }
-
-    // MARK: - Binary Helpers
 
     private static func readUInt16(_ data: Data, at offset: Int) -> UInt16 {
         UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)

@@ -101,13 +101,15 @@ QingYue/
 ├── Config/
 │   ├── Signing.xcconfig           # 默认开源签名配置（不含个人 Team ID）
 │   └── Local.xcconfig.example     # 本地真机签名配置模板
+├── Packages/
+│   └── BookFormatKit/             # 仓内零依赖多格式解析 Local Package（TXT / EPUB / PDF + ebook-cli）
 ├── NovelReader/
 │   ├── App/                       # App 入口、4-Tab 导航、依赖注入容器
 │   ├── Core/
 │   │   ├── Backup/                # 全量备份恢复（含 Legado JSON 兼容）与 WebDAV 客户端
 │   │   ├── Database/              # GRDB 6 表模型与迁移、LZFSE 压缩、仓储层
 │   │   ├── Extraction/            # HTTP/WebView 执行器、正文清洗、LegadoKit 宿主桥接
-│   │   ├── LocalBooks/            # 零依赖 ZIP/EPUB 解析器与 TXT 自动编码/分章导入器
+│   │   ├── LocalBooks/            # 轻量化本地导入桥接（调用 BookFormatKit 并写入沙盒/SQLite）
 │   │   ├── Pagination/            # CoreText 真分页引擎、排版主题配置
 │   │   └── Preload/               # 串行限速预加载调度器
 │   └── Features/

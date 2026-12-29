@@ -32,10 +32,13 @@ jobs:
           path: |
             .spm-cache
             .derivedData
-          key: ios-spm-${{ runner.os }}-${{ hashFiles('NovelReader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ hashFiles('NovelReader/**/*.swift', 'NovelReaderTests/**/*.swift') }}
+          key: ios-spm-${{ runner.os }}-${{ hashFiles('NovelReader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ hashFiles('NovelReader/**/*.swift', 'NovelReaderTests/**/*.swift', 'Packages/**/*.swift') }}
           restore-keys: |
             ios-spm-${{ runner.os }}-${{ hashFiles('NovelReader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
             ios-spm-${{ runner.os }}-
+
+      - name: Run BookFormatKit SwiftPM tests
+        run: swift test --package-path Packages/BookFormatKit
 
       - name: Build and run unit tests
         run: |

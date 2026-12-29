@@ -1,3 +1,4 @@
+import BookFormatKit
 import PDFKit
 import UIKit
 import XCTest

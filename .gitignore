@@ -11,3 +11,7 @@ DerivedData/
 Config/Local.xcconfig.zip
 *.dSYM
 Config/Local.xcconfig
+
+# Local Swift Packages build artifacts
+.build/
+.swiftpm/
