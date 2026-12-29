@@ -177,11 +177,22 @@ final class SourcesStore {
 
     @ObservationIgnored private var batchGeneration = 0
     @ObservationIgnored private var batchTestTask: Task<Void, Never>?
+    @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
 
     init() {
         let saved = UserDefaults.standard.string(forKey: Self.testKeywordKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         self.testKeyword = (saved?.isEmpty == false) ? saved! : "凡人"
+        self.backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isBatchTesting else { return }
+                self.stopBatchTest()
+            }
+        }
     }
 
     func reload(container: AppContainer) {
@@ -390,9 +401,9 @@ final class SourcesStore {
                 try? sourceRepo.updateTestResults(batch)
             }
 
-            // 1. High-concurrency HTTP batch check (16 lanes, search-level fast validation)
+            // 1. Moderated HTTP batch check (6 lanes to keep CPU/thermals low and prevent starving the cooperative pool)
             if !httpTargets.isEmpty {
-                let maxConcurrency = 16
+                let maxConcurrency = 6
                 var nextIdx = 0
 
                 await withTaskGroup(of: (String, SourceTestResult).self) { group in
@@ -402,7 +413,7 @@ final class SourcesStore {
                         nextIdx += 1
                         group.addTask {
                             BatchTestDiagnostics.log("http begin \(src.name)")
-                            let res = await Self.probeSource(src, keyword: kw, verifyToc: false, forceWebView: false, contentService: contentService)
+                            let res = await Self.probeSourceWithTimeout(src, keyword: kw, verifyToc: false, forceWebView: false, contentService: contentService, timeoutSeconds: 12)
                             return (src.id, res)
                         }
                     }
@@ -427,7 +438,7 @@ final class SourcesStore {
                             nextIdx += 1
                             group.addTask {
                                 BatchTestDiagnostics.log("http begin \(src.name)")
-                                let res = await Self.probeSource(src, keyword: kw, verifyToc: false, forceWebView: false, contentService: contentService)
+                                let res = await Self.probeSourceWithTimeout(src, keyword: kw, verifyToc: false, forceWebView: false, contentService: contentService, timeoutSeconds: 12)
                                 return (src.id, res)
                             }
                         }
@@ -439,7 +450,7 @@ final class SourcesStore {
             for src in webTargets {
                 if Task.isCancelled { break }
                 BatchTestDiagnostics.log("web begin \(src.name)")
-                let res = await Self.probeSource(src, keyword: kw, verifyToc: false, forceWebView: false, contentService: contentService)
+                let res = await Self.probeSourceWithTimeout(src, keyword: kw, verifyToc: false, forceWebView: false, contentService: contentService, timeoutSeconds: 15)
                 if let update = res.persistedUpdate(for: src.id, testedAt: Date().timeIntervalSince1970) {
                     pendingWrites.append(update)
                     flushWritesIfNeeded(force: true)
@@ -486,6 +497,34 @@ final class SourcesStore {
         case .challenge: return "challenge"
         case .failed(let reason): return "fail \(reason.prefix(40))"
         case .testing: return "testing"
+        }
+    }
+
+    private static func probeSourceWithTimeout(
+        _ src: BookSourceRecord,
+        keyword: String,
+        verifyToc: Bool,
+        forceWebView: Bool,
+        contentService: SourceContentService,
+        timeoutSeconds: Double
+    ) async -> SourceTestResult {
+        await withTaskGroup(of: SourceTestResult.self) { group in
+            group.addTask {
+                await probeSource(
+                    src,
+                    keyword: keyword,
+                    verifyToc: verifyToc,
+                    forceWebView: forceWebView,
+                    contentService: contentService
+                )
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(timeoutSeconds))
+                return .failed("探测超时（>\(Int(timeoutSeconds))s）")
+            }
+            let first = await group.next() ?? .failed("探测超时")
+            group.cancelAll()
+            return first
         }
     }
 

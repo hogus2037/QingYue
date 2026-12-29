@@ -37,7 +37,8 @@ enum NovelReaderLegadoBridge {
                 return LegadoHTTPResponse(url: request.url, statusCode: 0, body: "")
             }
 
-            var urlReq = URLRequest(url: url, timeoutInterval: timeoutSeconds)
+            let clampedTimeout = min(max(3, timeoutSeconds), 8)
+            var urlReq = URLRequest(url: url, timeoutInterval: clampedTimeout)
             urlReq.httpMethod = request.method.uppercased()
             urlReq.setValue(userAgent, forHTTPHeaderField: "User-Agent")
             for (k, v) in request.headers {
@@ -77,7 +78,9 @@ enum NovelReaderLegadoBridge {
                 sem.signal()
             }
             task.resume()
-            _ = sem.wait(timeout: .now() + timeoutSeconds + 1)
+            if sem.wait(timeout: .now() + clampedTimeout + 0.5) == .timedOut {
+                task.cancel()
+            }
             return result
         }
 
@@ -88,12 +91,12 @@ enum NovelReaderLegadoBridge {
             let sem = DispatchSemaphore(value: 0)
             var fetched: String?
             Task { @MainActor in
-                if let (pageHTML, _) = try? await WebSessionManager.shared.fetchHTML(url: targetURL, timeoutSeconds: 12, highPriority: false) {
+                if let (pageHTML, _) = try? await WebSessionManager.shared.fetchHTML(url: targetURL, timeoutSeconds: 9, highPriority: false) {
                     fetched = pageHTML
                 }
                 sem.signal()
             }
-            _ = sem.wait(timeout: .now() + 13)
+            _ = sem.wait(timeout: .now() + 10)
             return fetched
         }
     }

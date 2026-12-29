@@ -16,6 +16,8 @@ final class WebSessionManager: NSObject {
     private var hiddenWebView: WKWebView?
     private var activeContinuation: CheckedContinuation<(html: String, finalURL: URL), Error>?
     private var timeoutTask: Task<Void, Never>?
+    private var idleCleanupTask: Task<Void, Never>?
+    private var backgroundObserver: NSObjectProtocol?
 
     private struct QueuedRequest {
         let url: URL
@@ -27,6 +29,15 @@ final class WebSessionManager: NSObject {
 
     override init() {
         super.init()
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleAppDidEnterBackground()
+            }
+        }
     }
 
     /// Returns true when the shared WebView cookie store already holds a `cf_clearance` cookie for this host
@@ -82,11 +93,17 @@ final class WebSessionManager: NSObject {
             }
             self.isProcessingQueue = false
             self.isFetchingBackground = !self.pendingQueue.isEmpty
-            self.pumpQueueIfNeeded()
+            if self.pendingQueue.isEmpty {
+                self.scheduleIdleCleanup()
+            } else {
+                self.pumpQueueIfNeeded()
+            }
         }
     }
 
     private func performSingleFetch(url: URL, timeoutSeconds: Double) async throws -> (html: String, finalURL: URL) {
+        idleCleanupTask?.cancel()
+        idleCleanupTask = nil
         timeoutTask?.cancel()
         let webView = ensureHiddenWebView()
 
@@ -281,6 +298,13 @@ final class WebSessionManager: NSObject {
 
     /// Fetches image binary data inside the shared WebView context (useful when image host requires CF clearance).
     func fetchImageData(url: URL) async -> Data? {
+        idleCleanupTask?.cancel()
+        idleCleanupTask = nil
+        defer {
+            if !isProcessingQueue && pendingQueue.isEmpty {
+                scheduleIdleCleanup()
+            }
+        }
         let webView = ensureHiddenWebView()
         let escaped = url.absoluteString.replacingOccurrences(of: "'", with: "\\'")
         let js = """
@@ -314,6 +338,44 @@ final class WebSessionManager: NSObject {
         attachToWindowIfNeeded(webView)
         self.hiddenWebView = webView
         return webView
+    }
+
+    /// Stops any lingering page timers/ads in the off-screen WebView once idle,
+    /// then tears down the WebView process completely after a short grace period.
+    /// Cookies stay safe in `WKWebsiteDataStore.default()`.
+    private func scheduleIdleCleanup() {
+        idleCleanupTask?.cancel()
+        idleCleanupTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let self, !Task.isCancelled, !self.isProcessingQueue, self.pendingQueue.isEmpty else { return }
+            self.blankHiddenWebView()
+
+            try? await Task.sleep(for: .seconds(15))
+            guard !Task.isCancelled, !self.isProcessingQueue, self.pendingQueue.isEmpty else { return }
+            self.releaseHiddenWebView()
+        }
+    }
+
+    private func blankHiddenWebView() {
+        guard let webView = hiddenWebView else { return }
+        webView.stopLoading()
+        webView.loadHTMLString("", baseURL: nil)
+    }
+
+    private func releaseHiddenWebView() {
+        idleCleanupTask?.cancel()
+        idleCleanupTask = nil
+        guard let webView = hiddenWebView else { return }
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.loadHTMLString("", baseURL: nil)
+        webView.removeFromSuperview()
+        hiddenWebView = nil
+    }
+
+    private func handleAppDidEnterBackground() {
+        guard !isProcessingQueue && pendingQueue.isEmpty else { return }
+        releaseHiddenWebView()
     }
 
     private func attachToWindowIfNeeded(_ webView: WKWebView) {

@@ -110,6 +110,7 @@ final class BrowserController: NSObject {
 
     func goHome() {
         webView.stopLoading()
+        webView.loadHTMLString("", baseURL: nil)
         showStartPage = true
         addressText = ""
         isLoading = false
