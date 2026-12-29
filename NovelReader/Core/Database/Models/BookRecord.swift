@@ -48,6 +48,14 @@ struct BookRecord: Identifiable, Hashable, Codable, FetchableRecord, Persistable
         sourceId == "local" && bookUrl.hasPrefix("local://pdf/")
     }
 
+    var isLocalCBZ: Bool {
+        sourceId == "local" && bookUrl.hasPrefix("local://cbz/")
+    }
+
+    var isFixedPageLocalBook: Bool {
+        isLocalPDF || isLocalCBZ
+    }
+
     /// Resolves the sandbox file URL for an imported local PDF (`local://pdf/<filename>`).
     var localPDFFileURL: URL? {
         guard isLocalPDF else { return nil }
@@ -58,6 +66,19 @@ struct BookRecord: Identifiable, Hashable, Codable, FetchableRecord, Persistable
         }
         return appSupport
             .appendingPathComponent("NovelReader/LocalPDFs", isDirectory: true)
+            .appendingPathComponent(filename)
+    }
+
+    /// Resolves the sandbox file URL for an imported local CBZ (`local://cbz/<filename>`).
+    var localCBZFileURL: URL? {
+        guard isLocalCBZ else { return nil }
+        let filename = String(bookUrl.dropFirst("local://cbz/".count))
+        guard !filename.isEmpty,
+              let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return appSupport
+            .appendingPathComponent("NovelReader/LocalCBZs", isDirectory: true)
             .appendingPathComponent(filename)
     }
 }

@@ -317,4 +317,43 @@ final class BackupAndLocalBookTests: XCTestCase {
         XCTAssertTrue(reopened.page(at: 0)?.string?.contains("第一页") == true)
         XCTAssertNotNil(book.coverUrl)
     }
+
+    func testLocalCBZImportNaturalOrderAndCleanup() throws {
+        let db = try DatabaseManager.makeInMemory()
+        let bookRepo = BookRepository(database: db)
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 60))
+        let png1 = renderer.pngData { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 60))
+        }
+        let png2 = renderer.pngData { ctx in
+            UIColor.systemOrange.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 60))
+        }
+        let comicInfo = """
+        <ComicInfo><Title>晴空漫画</Title><Writer>画师甲</Writer><Manga>Yes</Manga></ComicInfo>
+        """
+        let cbzData = MinimalZipArchive.buildStoreArchive(entries: [
+            ("ComicInfo.xml", Data(comicInfo.utf8)),
+            ("p10.png", png2),
+            ("p2.png", png1)
+        ])
+
+        let book = try LocalBookImporter.importData(cbzData, filename: "comic.cbz", bookRepo: bookRepo)
+        defer { LocalBookImporter.deleteLocalAssets(for: book) }
+
+        XCTAssertTrue(book.isLocalCBZ)
+        XCTAssertTrue(book.isFixedPageLocalBook)
+        XCTAssertEqual(book.title, "晴空漫画")
+        XCTAssertEqual(book.author, "画师甲")
+        XCTAssertEqual(book.totalChapters, 2)
+        XCTAssertEqual(book.latestChapterTitle, "共 2 页")
+
+        let fileURL = try XCTUnwrap(book.localCBZFileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+        let reader = try CBZArchiveReader(fileURL: fileURL)
+        XCTAssertEqual(reader.pageEntries.map(\.path), ["p2.png", "p10.png"])
+        XCTAssertTrue(reader.comicInfo?.isMangaRightToLeft == true)
+    }
 }

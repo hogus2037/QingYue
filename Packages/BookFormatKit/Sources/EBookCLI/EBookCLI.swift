@@ -14,7 +14,7 @@ struct EBookCLI {
             switch command {
             case "inspect":
                 guard let path = args.dropFirst().first else {
-                    fputs("Usage: ebook-cli inspect <file.(txt|epub|pdf)>\n", stderr)
+                    fputs("Usage: ebook-cli inspect <file.(txt|epub|pdf|cbz)>\n", stderr)
                     exit(2)
                 }
                 let url = URL(fileURLWithPath: path)

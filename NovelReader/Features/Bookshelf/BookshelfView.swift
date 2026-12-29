@@ -53,7 +53,11 @@ struct BookshelfView: View {
         var types: [UTType] = [.plainText, .pdf]
         if let epub = UTType(filenameExtension: "epub") {
             types.append(epub)
-        } else {
+        }
+        if let cbz = UTType(filenameExtension: "cbz") {
+            types.append(cbz)
+        }
+        if types.count < 4 {
             types.append(.data)
         }
         return types
@@ -132,12 +136,12 @@ struct BookshelfView: View {
                             ContentUnavailableView(
                                 "书架还是空的",
                                 systemImage: "books.vertical",
-                                description: Text("可以从「浏览器」打开小说章节、在「书源」中导入书源搜书，或直接导入本地 TXT / EPUB / PDF。")
+                                description: Text("可以从「浏览器」打开小说章节、在「书源」中导入书源搜书，或直接导入本地 TXT / EPUB / PDF / CBZ。")
                             )
                             Button {
                                 showLocalBookImporter = true
                             } label: {
-                                Label("导入本地 TXT / EPUB / PDF", systemImage: "doc.badge.plus")
+                                Label("导入本地 TXT / EPUB / PDF / CBZ", systemImage: "doc.badge.plus")
                                     .font(.subheadline.weight(.semibold))
                             }
                             .buttonStyle(.borderedProminent)
@@ -213,7 +217,7 @@ struct BookshelfView: View {
                         Image(systemName: "doc.badge.plus")
                     }
                     .disabled(isImportingLocalBooks)
-                    .accessibilityLabel("导入本地 TXT、EPUB 或 PDF")
+                    .accessibilityLabel("导入本地 TXT、EPUB、PDF 或 CBZ")
 
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) {
@@ -548,7 +552,7 @@ struct BookshelfView: View {
                     isImportingLocalBooks = false
                     reload()
                     if importedBooks.count == 1, let single = importedBooks.first {
-                        let unit = single.isLocalPDF ? "页" : "章"
+                        let unit = single.isFixedPageLocalBook ? "页" : "章"
                         showBanner("已导入《\(single.title)》（共 \(single.totalChapters) \(unit)）", highlight: true)
                     } else if importedBooks.count > 1 {
                         showBanner("已导入 \(importedBooks.count) 本本地电子书", highlight: true)

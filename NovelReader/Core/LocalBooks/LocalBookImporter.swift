@@ -30,7 +30,7 @@ enum LocalBookImporter {
 
         var coverURLString: String?
         if let coverData = parsed.coverData, !coverData.isEmpty {
-            let coverPrefix = parsed.format == .pdf ? "pdf_\(digest)" : digest
+            let coverPrefix = parsed.renderMode == .fixedPage ? "\(parsed.format.rawValue)_\(digest)" : digest
             coverURLString = saveLocalCover(
                 data: coverData,
                 bookId: coverPrefix,
@@ -41,15 +41,16 @@ enum LocalBookImporter {
         switch parsed.renderMode {
         case .fixedPage:
             let bookId = "local:\(parsed.format.rawValue):\(digest)"
-            let pdfFilename = "\(digest).\(parsed.format.rawValue)"
-            try saveLocalPDF(data: data, filename: pdfFilename)
+            let filename = "\(digest).\(parsed.format.rawValue)"
+            let subfolder = parsed.format == .cbz ? "LocalCBZs" : "LocalPDFs"
+            try saveLocalFixedFile(data: data, subfolder: subfolder, filename: filename, format: parsed.format)
 
             let pageCount = parsed.pageCount ?? 0
             let existing = try? bookRepo.fetchBook(id: bookId)
             let book = BookRecord(
                 id: bookId,
                 sourceId: "local",
-                bookUrl: "local://\(parsed.format.rawValue)/\(pdfFilename)",
+                bookUrl: "local://\(parsed.format.rawValue)/\(filename)",
                 tocUrl: nil,
                 title: parsed.title,
                 author: parsed.author,
@@ -99,11 +100,14 @@ enum LocalBookImporter {
         }
     }
 
-    /// Removes sandbox PDF and local cover files when deleting a local book from the bookshelf.
+    /// Removes sandbox PDF/CBZ and local cover files when deleting a local book from the bookshelf.
     static func deleteLocalAssets(for book: BookRecord) {
         let fm = FileManager.default
         if let pdfURL = book.localPDFFileURL {
             try? fm.removeItem(at: pdfURL)
+        }
+        if let cbzURL = book.localCBZFileURL {
+            try? fm.removeItem(at: cbzURL)
         }
         if let cover = book.coverUrl, cover.hasPrefix("file://"), let coverURL = URL(string: cover) {
             try? fm.removeItem(at: coverURL)
@@ -128,12 +132,12 @@ enum LocalBookImporter {
         }
     }
 
-    private static func saveLocalPDF(data: Data, filename: String) throws {
+    private static func saveLocalFixedFile(data: Data, subfolder: String, filename: String, format: BookFormatKind) throws {
         let fm = FileManager.default
         guard let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            throw BookFormatError.invalidDocument(format: .pdf, reason: "无法访问应用本地存储目录")
+            throw BookFormatError.invalidDocument(format: format, reason: "无法访问应用本地存储目录")
         }
-        let dir = appSupport.appendingPathComponent("NovelReader/LocalPDFs", isDirectory: true)
+        let dir = appSupport.appendingPathComponent("NovelReader/\(subfolder)", isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let target = dir.appendingPathComponent(filename)
         try data.write(to: target, options: .atomic)

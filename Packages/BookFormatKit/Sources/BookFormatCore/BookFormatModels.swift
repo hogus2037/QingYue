@@ -6,6 +6,7 @@ public enum BookFormatKind: String, Codable, Hashable, CaseIterable, Sendable {
     case txt
     case epub
     case pdf
+    case cbz
 }
 
 public enum BookRenderMode: String, Codable, Hashable, Sendable {
@@ -81,8 +82,10 @@ public struct ParsedBookDocument: Sendable {
     public var intro: String?
     public var coverData: Data?
     public var coverExtension: String?
-    /// Page count for fixed-page formats (e.g. PDF); `nil` for reflowable formats.
+    /// Page count for fixed-page formats (e.g. PDF, CBZ); `nil` for reflowable formats.
     public var pageCount: Int?
+    /// True when the document declares right-to-left reading direction (e.g. Manga CBZ `ComicInfo.xml`).
+    public var isRightToLeft: Bool
     public var chapters: [ParsedBookChapter]
     /// Embedded binary assets keyed by normalized archive path (e.g. EPUB inline images).
     public var resources: [String: ParsedBookResource]
@@ -96,6 +99,7 @@ public struct ParsedBookDocument: Sendable {
         coverData: Data? = nil,
         coverExtension: String? = nil,
         pageCount: Int? = nil,
+        isRightToLeft: Bool = false,
         chapters: [ParsedBookChapter] = [],
         resources: [String: ParsedBookResource] = [:]
     ) {
@@ -107,6 +111,7 @@ public struct ParsedBookDocument: Sendable {
         self.coverData = coverData
         self.coverExtension = coverExtension
         self.pageCount = pageCount
+        self.isRightToLeft = isRightToLeft
         self.chapters = chapters
         self.resources = resources
     }
@@ -144,7 +149,7 @@ public enum BookFormatError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .unsupportedFormat(let ext):
-            return "暂不支持 .\(ext) 格式，目前支持导入 TXT、EPUB 和 PDF 电子书"
+            return "暂不支持 .\(ext) 格式，目前支持导入 TXT、EPUB、PDF 和 CBZ 电子书"
         case .emptyContent:
             return "文件内容为空，未能解析出正文"
         case .invalidArchive(let reason):

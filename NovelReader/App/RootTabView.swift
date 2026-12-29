@@ -55,6 +55,8 @@ struct RootTabView: View {
             Group {
                 if target.book.isLocalPDF {
                     PDFBookReaderView(book: target.book)
+                } else if target.book.isLocalCBZ {
+                    CBZBookReaderView(book: target.book)
                 } else {
                     ReaderContainerView(
                         book: target.book,

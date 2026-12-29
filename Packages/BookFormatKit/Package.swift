@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "BookFormatTXT", targets: ["BookFormatTXT"]),
         .library(name: "BookFormatEPUB", targets: ["BookFormatEPUB"]),
         .library(name: "BookFormatPDF", targets: ["BookFormatPDF"]),
+        .library(name: "BookFormatCBZ", targets: ["BookFormatCBZ"]),
         .library(name: "BookFormatKit", targets: ["BookFormatKit"]),
         .executable(name: "ebook-cli", targets: ["EBookCLI"])
     ],
@@ -33,12 +34,17 @@ let package = Package(
             dependencies: ["BookFormatCore"]
         ),
         .target(
+            name: "BookFormatCBZ",
+            dependencies: ["BookFormatCore"]
+        ),
+        .target(
             name: "BookFormatKit",
             dependencies: [
                 "BookFormatCore",
                 "BookFormatTXT",
                 "BookFormatEPUB",
-                "BookFormatPDF"
+                "BookFormatPDF",
+                "BookFormatCBZ"
             ]
         ),
         .executableTarget(

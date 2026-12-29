@@ -101,6 +101,43 @@ final class BookFormatKitTests: XCTestCase {
         XCTAssertEqual(doc.coverExtension, "jpg")
     }
 
+    func testCBZNaturalSortingAndComicInfoMetadata() throws {
+        let comicInfoXML = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <ComicInfo>
+          <Series>海风物语</Series>
+          <Number>1</Number>
+          <Writer>青岚</Writer>
+          <Summary>测试用 CBZ 漫画。</Summary>
+          <Manga>YesAndRightToLeft</Manga>
+        </ComicInfo>
+        """
+        let img1 = Data([0x89, 0x50, 0x4E, 0x47, 0x01])
+        let img2 = Data([0x89, 0x50, 0x4E, 0x47, 0x02])
+        let img10 = Data([0x89, 0x50, 0x4E, 0x47, 0x0A])
+
+        let cbzData = MinimalZipArchive.buildStoreArchive(entries: [
+            ("__MACOSX/._page_1.png", Data([0x00])),
+            ("ComicInfo.xml", Data(comicInfoXML.utf8)),
+            ("page_10.png", img10),
+            ("page_2.png", img2),
+            ("page_1.png", img1)
+        ])
+
+        let doc = try BookFormatRegistry.shared.parse(data: cbzData, filename: "fallback.cbz")
+        XCTAssertEqual(doc.format, .cbz)
+        XCTAssertEqual(doc.renderMode, .fixedPage)
+        XCTAssertEqual(doc.title, "海风物语 #1")
+        XCTAssertEqual(doc.author, "青岚")
+        XCTAssertEqual(doc.pageCount, 3)
+        XCTAssertTrue(doc.isRightToLeft)
+        XCTAssertEqual(doc.coverData, img1)
+
+        let reader = try CBZArchiveReader(data: cbzData)
+        XCTAssertEqual(reader.pageEntries.map(\.path), ["page_1.png", "page_2.png", "page_10.png"])
+        XCTAssertEqual(try reader.imageData(at: 2), img10)
+    }
+
     private func makeSamplePDFData(pageCount: Int) -> Data {
         let data = NSMutableData()
         var mediaBox = CGRect(x: 0, y: 0, width: 300, height: 420)

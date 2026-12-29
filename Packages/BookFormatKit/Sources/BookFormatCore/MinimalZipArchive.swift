@@ -1,4 +1,3 @@
-import BookFormatCore
 import Compression
 import Foundation
 

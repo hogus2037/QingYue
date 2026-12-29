@@ -66,7 +66,7 @@ struct SettingsView: View {
             } header: {
                 Text("缓存")
             } footer: {
-                Text("仅清理在线书源的缓存，导入的本地 TXT / EPUB / PDF 书籍与阅读进度不受影响。")
+                Text("仅清理在线书源的缓存，导入的本地 TXT / EPUB / PDF / CBZ 书籍与阅读进度不受影响。")
             }
 
             Section("书源") {

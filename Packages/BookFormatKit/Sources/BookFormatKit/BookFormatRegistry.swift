@@ -1,3 +1,4 @@
+@_exported import BookFormatCBZ
 @_exported import BookFormatCore
 @_exported import BookFormatEPUB
 @_exported import BookFormatPDF
@@ -14,6 +15,7 @@ public final class BookFormatRegistry: @unchecked Sendable {
     public init(parsers: [any BookFormatParser] = [
         EPUBBookParser(),
         PDFBookParser(),
+        CBZBookParser(),
         TXTBookParser()
     ]) {
         self.parsers = parsers
