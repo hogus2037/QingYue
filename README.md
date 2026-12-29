@@ -39,15 +39,18 @@
   - 苹果备忘录/邮件式**两级导航**：一级页清晰汇总「状态（全部 / 已启用 / 可用 / 需验证 / 失效 / 已禁用）」「分组」与「工具」，下拉即全局搜索书源；二级页为纯净列表，支持排序、通道筛选（HTTP / WebView）、多选与失效源一键清理。
   - 容错导入 Legado JSON 书源（订阅链接、本地 `.json` 文件、剪贴板自动预填或文本粘贴），配备可视化表单 + 原始 JSON 双模式编辑器。
   - 低功耗批量测源（限并发、单源硬超时、退后台自动停止），测试状态、延迟与错误原因持久化到 SQLite，重启不丢失。
-  - 跨书源流式聚合搜索（书架下拉搜索回车直达）、搜索历史与多维排序。
-- **书架与追更**
+  - 导入前静态兼容性预检、跨书源流式聚合搜索（书架下拉搜索回车直达）、搜索历史与多维排序。
+  - 支持书源发现书库（`exploreUrl` / `ruleExplore` 分类与分页浏览）及 `loginUrl` 交互式 WebView 登录（共享 Cookie 会话）。
+- **书架、本地阅读与追更**
+  - 支持本地 **TXT（UTF-8 / GB18030 / UTF-16 自动编码识别 + 智能中英文章节切分）** 与 **EPUB（零三方依赖解析封面、OPF、NCX/Nav 目录与正文）** 导入阅读，完整复用 CoreText 原生真分页与 LZFSE 压缩存储。
   - 列表 / 三列宫格视图切换、缺封面自动生成排版封面、下拉搜索与下拉追更、同名书去重提示、红色 `+N` 更新角标。
   - 追更遇到需人机验证站点时**即时提示**并按域名去重，过盾后自动批量重刷该站点全部受影响书籍。
 - **正文净化与内置阅读浏览器**
   - 支持书源级 `replaceRegex` 与全局/按作用范围（`scope`）的自定义净化替换规则，内置正则实时语法校验、预览及 Legado 规则 JSON 导入导出。
   - `WKWebView` 与后台提取共享 `WKWebsiteDataStore` 会话、对齐当前 iOS 版本的真实 Safari UA；隐藏 WebView 空闲自动清空并在后台释放，降低能耗与发热。
-- **设置与本地存储**
-  - 「我的」Tab 提供章节/封面缓存统计与分项清理、书源一键导出备份。
+- **全量备份恢复（本地 / WebDAV）与存储**
+  - 「我的」Tab 提供**本地 JSON 全量导出/恢复**与 **WebDAV 云同步**（支持坚果云 / Nextcloud / Alist，密码存放在系统钥匙串），涵盖书架、阅读进度、书源、净化规则与排版设置，并兼容导入 Android Legado 的 `bookshelf.json`、`bookSource.json`、`replaceRule.json`。
+  - 提供在线章节/封面缓存统计与分项清理（自动保护导入的本地 TXT / EPUB 书籍不被误删）。
   - 基于 [GRDB.swift](https://github.com/groue/GRDB.swift)（SQLite WAL 模式）+ Apple 原生 LZFSE 章节正文压缩，缓存占用小且支持离线阅读。
 
 ---
@@ -101,8 +104,10 @@ QingYue/
 ├── NovelReader/
 │   ├── App/                       # App 入口、4-Tab 导航、依赖注入容器
 │   ├── Core/
+│   │   ├── Backup/                # 全量备份恢复（含 Legado JSON 兼容）与 WebDAV 客户端
 │   │   ├── Database/              # GRDB 6 表模型与迁移、LZFSE 压缩、仓储层
 │   │   ├── Extraction/            # HTTP/WebView 执行器、正文清洗、LegadoKit 宿主桥接
+│   │   ├── LocalBooks/            # 零依赖 ZIP/EPUB 解析器与 TXT 自动编码/分章导入器
 │   │   ├── Pagination/            # CoreText 真分页引擎、排版主题配置
 │   │   └── Preload/               # 串行限速预加载调度器
 │   └── Features/

@@ -47,6 +47,18 @@ struct SettingsView: View {
             }
 
             Section {
+                NavigationLink {
+                    BackupSyncView()
+                } label: {
+                    Label("备份与恢复（本地 / WebDAV）", systemImage: "externaldrive.badge.icloud")
+                }
+            } header: {
+                Text("数据同步")
+            } footer: {
+                Text("支持完整备份书架、阅读进度、书源、净化规则与排版设置，也兼容导入 Legado 书架 / 书源 JSON。")
+            }
+
+            Section {
                 LabeledContent("章节正文缓存", value: bytes(chapterCacheBytes))
                 LabeledContent("封面图片缓存", value: bytes(coverCacheBytes))
                 Button("清理章节缓存", role: .destructive) { confirmClearChapters = true }
@@ -54,7 +66,7 @@ struct SettingsView: View {
             } header: {
                 Text("缓存")
             } footer: {
-                Text("清理后正文与封面会在下次打开时按需重新抓取，书架与阅读进度不受影响。")
+                Text("仅清理在线书源的缓存，导入的本地 TXT / EPUB 书籍与阅读进度不受影响。")
             }
 
             Section("书源") {

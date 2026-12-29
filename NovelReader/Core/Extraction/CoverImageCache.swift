@@ -25,6 +25,11 @@ final class CoverImageCache: @unchecked Sendable {
         if let mem = memoryCache.object(forKey: urlString as NSString) {
             return mem
         }
+        if urlString.hasPrefix("file://"), let fileURL = URL(string: urlString),
+           let data = try? Data(contentsOf: fileURL), let img = UIImage(data: data) {
+            memoryCache.setObject(img, forKey: urlString as NSString)
+            return img
+        }
         let path = diskURL(for: urlString)
         if let data = try? Data(contentsOf: path), let img = UIImage(data: data) {
             memoryCache.setObject(img, forKey: urlString as NSString)
@@ -39,6 +44,9 @@ final class CoverImageCache: @unchecked Sendable {
 
         if let cached = cachedImageSync(for: trimmed) {
             return cached
+        }
+        if url.isFileURL {
+            return nil
         }
 
         let existingTask: Task<UIImage?, Never>? = lock.withLock { inFlightTasks[trimmed] }

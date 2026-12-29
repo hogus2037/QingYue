@@ -87,6 +87,37 @@ struct BookSourceRecord: Identifiable, Hashable, Codable, FetchableRecord, Persi
         return try? JSONDecoder().decode(LegadoBookSource.self, from: data)
     }
 
+    /// True if the source declares a non-empty `exploreUrl` and has not explicitly disabled explore.
+    var hasExplore: Bool {
+        guard rawJson.contains("exploreUrl"),
+              let legado = decodedLegadoSource(),
+              legado.enabledExplore != false,
+              let explore = legado.exploreUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !explore.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    /// Resolves a navigable HTTP(S) `loginUrl` for interactive WebView login (skips JS-only pseudo login scripts).
+    var resolvedLoginURL: URL? {
+        guard rawJson.contains("loginUrl"),
+              let legado = decodedLegadoSource(),
+              let raw = legado.loginUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              !raw.hasPrefix("@js:"),
+              !raw.contains("<js>") else {
+            return nil
+        }
+        let resolved = LegadoRequestSpec.resolveURL(raw, baseUrl: legado.bookSourceUrl)
+        guard let url = URL(string: resolved),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            return nil
+        }
+        return url
+    }
+
     static func normalizedId(for sourceUrl: String) -> String {
         var trimmed = sourceUrl.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         while trimmed.hasSuffix("/") {

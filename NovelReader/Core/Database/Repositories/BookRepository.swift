@@ -409,6 +409,11 @@ final class BookRepository: @unchecked Sendable {
 
     func clearBookCache(bookId: String) throws {
         try writer.write { db in
+            // Protect builtin sample & imported local TXT/EPUB books whose bodies only live locally.
+            if let sourceId = try String.fetchOne(db, sql: "SELECT source_id FROM books WHERE id = ?", arguments: [bookId]),
+               sourceId == "builtin" || sourceId == "local" {
+                return
+            }
             try db.execute(
                 sql: """
                 DELETE FROM chapter_bodies
@@ -425,18 +430,128 @@ final class BookRepository: @unchecked Sendable {
 
     func totalCacheBytes() throws -> Int64 {
         try writer.read { db in
-            try Int64.fetchOne(db, sql: "SELECT COALESCE(SUM(byte_size), 0) FROM chapter_bodies") ?? 0
+            try Int64.fetchOne(
+                db,
+                sql: """
+                SELECT COALESCE(SUM(cb.byte_size), 0)
+                FROM chapter_bodies cb
+                JOIN chapters c ON c.id = cb.chapter_id
+                JOIN books b ON b.id = c.book_id
+                WHERE b.source_id NOT IN ('builtin', 'local')
+                """
+            ) ?? 0
         }
     }
 
-    /// Drops every cached chapter body (keeps TOC metadata). Returns freed bytes.
+    /// Drops cached chapter bodies for online books only (preserves builtin & imported local TXT/EPUB books).
+    /// Returns freed bytes.
     @discardableResult
     func clearAllChapterCaches() throws -> Int64 {
         try writer.write { db in
-            let bytes = try Int64.fetchOne(db, sql: "SELECT COALESCE(SUM(byte_size), 0) FROM chapter_bodies") ?? 0
-            try db.execute(sql: "DELETE FROM chapter_bodies")
-            try db.execute(sql: "UPDATE chapters SET is_cached = 0, fetched_at = NULL, word_count = 0")
+            let bytes = try Int64.fetchOne(
+                db,
+                sql: """
+                SELECT COALESCE(SUM(cb.byte_size), 0)
+                FROM chapter_bodies cb
+                JOIN chapters c ON c.id = cb.chapter_id
+                JOIN books b ON b.id = c.book_id
+                WHERE b.source_id NOT IN ('builtin', 'local')
+                """
+            ) ?? 0
+            try db.execute(
+                sql: """
+                DELETE FROM chapter_bodies
+                WHERE chapter_id IN (
+                    SELECT c.id FROM chapters c
+                    JOIN books b ON b.id = c.book_id
+                    WHERE b.source_id NOT IN ('builtin', 'local')
+                )
+                """
+            )
+            try db.execute(
+                sql: """
+                UPDATE chapters SET is_cached = 0, fetched_at = NULL, word_count = 0
+                WHERE book_id IN (SELECT id FROM books WHERE source_id NOT IN ('builtin', 'local'))
+                """
+            )
             return bytes
+        }
+    }
+
+    // MARK: - Local Book Import & Backup Restore
+
+    func importLocalBook(
+        book: BookRecord,
+        chapters: [(title: String, body: String)]
+    ) throws -> BookRecord {
+        let now = Date().timeIntervalSince1970
+        return try writer.write { db in
+            try db.execute(
+                sql: "DELETE FROM chapter_bodies WHERE chapter_id IN (SELECT id FROM chapters WHERE book_id = ?)",
+                arguments: [book.id]
+            )
+            try db.execute(sql: "DELETE FROM chapters WHERE book_id = ?", arguments: [book.id])
+
+            var savedBook = book
+            savedBook.totalChapters = chapters.count
+            savedBook.latestChapterTitle = chapters.last?.title
+            savedBook.latestChapterAt = now
+            savedBook.updatedAt = now
+            try savedBook.save(db)
+
+            for (index, item) in chapters.enumerated() {
+                let chId = "\(book.id)#\(index)"
+                let url = "\(book.bookUrl)#\(index)"
+                let prevUrl = index > 0 ? "\(book.bookUrl)#\(index - 1)" : nil
+                let nextUrl = index + 1 < chapters.count ? "\(book.bookUrl)#\(index + 1)" : nil
+
+                let chapter = ChapterRecord(
+                    id: chId,
+                    bookId: book.id,
+                    orderIndex: index,
+                    title: item.title,
+                    url: url,
+                    prevUrl: prevUrl,
+                    nextUrl: nextUrl,
+                    isCached: true,
+                    wordCount: item.body.count,
+                    fetchedAt: now
+                )
+                try chapter.insert(db)
+
+                let compressed = BodyCompression.compress(item.body)
+                let hash = SHA256.hash(data: Data(item.body.utf8)).map { String(format: "%02x", $0) }.joined()
+                let bodyRecord = ChapterBodyRecord(
+                    chapterId: chId,
+                    contentBlob: compressed,
+                    contentHash: hash,
+                    byteSize: compressed.count,
+                    lastAccessedAt: now
+                )
+                try bodyRecord.save(db)
+            }
+
+            return savedBook
+        }
+    }
+
+    func fetchAllProgresses() throws -> [ReadingProgressRecord] {
+        try writer.read { db in
+            try ReadingProgressRecord.fetchAll(db)
+        }
+    }
+
+    func restoreBooksAndProgresses(
+        books: [BookRecord],
+        progresses: [ReadingProgressRecord]
+    ) throws {
+        try writer.write { db in
+            for book in books {
+                try book.save(db)
+            }
+            for progress in progresses {
+                try progress.save(db)
+            }
         }
     }
 

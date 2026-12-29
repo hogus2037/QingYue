@@ -70,6 +70,8 @@ struct SourceEditorSheet: View {
     @State private var testStatusText: String?
     @State private var testStatusIsError = false
     @State private var activeChallenge: PendingSourceChallenge?
+    @State private var activeExploreSource: BookSourceRecord?
+    @State private var activeLoginTarget: SourceLoginTarget?
 
     // Preserve unknown Legado keys from original rawJson when editing via Form
     @State private var originalExtraDict: [String: Any] = [:]
@@ -172,6 +174,19 @@ struct SourceEditorSheet: View {
                     Task { await runDraftTest(forceWebView: true) }
                 }
             }
+            .sheet(item: $activeExploreSource) { src in
+                NavigationStack {
+                    ExploreBooksView(source: src)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button("关闭") { activeExploreSource = nil }
+                            }
+                        }
+                }
+            }
+            .sheet(item: $activeLoginTarget) { target in
+                SourceLoginSheet(target: target)
+            }
             .onAppear { loadInitialState() }
         }
     }
@@ -220,6 +235,22 @@ struct SourceEditorSheet: View {
                                 .font(.caption)
                                 .foregroundStyle(.primary)
                         }
+                    }
+                }
+
+                if let existing, existing.hasExplore {
+                    Button {
+                        activeExploreSource = existing
+                    } label: {
+                        Label("浏览发现页", systemImage: "safari")
+                    }
+                }
+
+                if let existing, let loginURL = existing.resolvedLoginURL {
+                    Button {
+                        activeLoginTarget = SourceLoginTarget(sourceName: existing.name, loginURL: loginURL)
+                    } label: {
+                        Label("登录站点（获取 Cookie）", systemImage: "person.badge.key")
                     }
                 }
             }

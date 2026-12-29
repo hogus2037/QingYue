@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 enum BookshelfLayoutMode: String {
     case list
@@ -45,6 +46,18 @@ struct BookshelfView: View {
     @State private var bannerTask: Task<Void, Never>?
     @State private var activeChallengeSheet: BookshelfChallengeTarget?
     @State private var pendingChallenges: [BookshelfChallengeTarget] = []
+    @State private var showLocalBookImporter = false
+    @State private var isImportingLocalBooks = false
+
+    private static var localBookContentTypes: [UTType] {
+        var types: [UTType] = [.plainText]
+        if let epub = UTType(filenameExtension: "epub") {
+            types.append(epub)
+        } else {
+            types.append(.data)
+        }
+        return types
+    }
 
     private var bannerChallenge: BookshelfChallengeTarget? {
         pendingChallenges.first
@@ -115,11 +128,20 @@ struct BookshelfView: View {
 
                 Group {
                     if items.isEmpty {
-                        ContentUnavailableView(
-                            "书架还是空的",
-                            systemImage: "books.vertical",
-                            description: Text("可以从「浏览器」打开小说章节点击原生阅读，或在「书源」中导入 Legado 书源搜索书籍。")
-                        )
+                        VStack(spacing: 16) {
+                            ContentUnavailableView(
+                                "书架还是空的",
+                                systemImage: "books.vertical",
+                                description: Text("可以从「浏览器」打开小说章节、在「书源」中导入书源搜书，或直接导入本地 TXT / EPUB。")
+                            )
+                            Button {
+                                showLocalBookImporter = true
+                            } label: {
+                                Label("导入本地 TXT / EPUB", systemImage: "doc.badge.plus")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
                     } else if filteredItems.isEmpty {
                         ContentUnavailableView.search(text: shelfQuery)
                     } else {
@@ -180,10 +202,18 @@ struct BookshelfView: View {
             }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if !syncingBookIds.isEmpty {
+                    if !syncingBookIds.isEmpty || isImportingLocalBooks {
                         ProgressView()
                             .controlSize(.small)
                     }
+
+                    Button {
+                        showLocalBookImporter = true
+                    } label: {
+                        Image(systemName: "doc.badge.plus")
+                    }
+                    .disabled(isImportingLocalBooks)
+                    .accessibilityLabel("导入本地 TXT 或 EPUB")
 
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) {
@@ -193,6 +223,13 @@ struct BookshelfView: View {
                         Image(systemName: layoutMode == .list ? "square.grid.2x2" : "list.bullet")
                     }
                 }
+            }
+            .fileImporter(
+                isPresented: $showLocalBookImporter,
+                allowedContentTypes: Self.localBookContentTypes,
+                allowsMultipleSelection: true
+            ) { result in
+                handleLocalBookImport(result)
             }
             .sheet(item: $activeChallengeSheet) { target in
                 ChallengeVerificationSheet(url: target.challengeURL) {
@@ -444,7 +481,8 @@ struct BookshelfView: View {
 
     @ViewBuilder
     private func bookContextMenu(_ item: BookshelfItem) -> some View {
-        if item.book.sourceId != "builtin" {
+        let isOfflineLocal = item.book.sourceId == "builtin" || item.book.sourceId == "local"
+        if !isOfflineLocal {
             Button {
                 Task {
                     let outcome = await enrichBookMetadata(item.book, includeToc: true, force: true)
@@ -467,11 +505,13 @@ struct BookshelfView: View {
         } label: {
             Label(item.book.isPinned ? "取消置顶" : "置顶", systemImage: item.book.isPinned ? "pin.slash" : "pin")
         }
-        Button {
-            try? container.bookRepo.clearBookCache(bookId: item.book.id)
-            reload()
-        } label: {
-            Label("清理本书缓存", systemImage: "trash.circle")
+        if !isOfflineLocal {
+            Button {
+                try? container.bookRepo.clearBookCache(bookId: item.book.id)
+                reload()
+            } label: {
+                Label("清理本书缓存", systemImage: "trash.circle")
+            }
         }
         Button(role: .destructive) {
             clearUpdateBadge(for: item.book.id)
@@ -479,6 +519,40 @@ struct BookshelfView: View {
             reload()
         } label: {
             Label("删除书籍", systemImage: "trash")
+        }
+    }
+
+    private func handleLocalBookImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let error):
+            showBanner("选择文件失败：\(error.localizedDescription)", highlight: false)
+        case .success(let urls):
+            guard !urls.isEmpty else { return }
+            isImportingLocalBooks = true
+            let bookRepo = container.bookRepo
+            Task.detached(priority: .userInitiated) {
+                var importedBooks: [BookRecord] = []
+                var lastError: String?
+                for url in urls {
+                    do {
+                        let book = try LocalBookImporter.importFile(at: url, bookRepo: bookRepo)
+                        importedBooks.append(book)
+                    } catch {
+                        lastError = "\(url.lastPathComponent)：\(error.localizedDescription)"
+                    }
+                }
+                await MainActor.run {
+                    isImportingLocalBooks = false
+                    reload()
+                    if importedBooks.count == 1, let single = importedBooks.first {
+                        showBanner("已导入《\(single.title)》（共 \(single.totalChapters) 章）", highlight: true)
+                    } else if importedBooks.count > 1 {
+                        showBanner("已导入 \(importedBooks.count) 本本地电子书", highlight: true)
+                    } else if let lastError {
+                        showBanner("导入失败：\(lastError)", highlight: false)
+                    }
+                }
+            }
         }
     }
 
@@ -537,7 +611,7 @@ struct BookshelfView: View {
 
     private func enrichAllMissingMetadata(force: Bool, showSummary: Bool) async {
         let candidates = items.map(\.book).filter { book in
-            guard book.sourceId != "builtin" else { return false }
+            guard book.sourceId != "builtin" && book.sourceId != "local" else { return false }
             if force { return true }
             let missingCover = (book.coverUrl ?? "").isEmpty
             let missingAuthor = (book.author ?? "").isEmpty

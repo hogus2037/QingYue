@@ -173,7 +173,7 @@ final class ReaderViewModel {
         if let targetChapter {
             await loadChapter(targetChapter, targetCharOffset: pendingTargetCharOffset ?? 0, jumpToLastPage: false)
             // If book was opened from a single browser chapter or is missing cover/author, fetch full TOC & metadata in background
-            if book.sourceId != "builtin",
+            if book.sourceId != "builtin" && book.sourceId != "local",
                (chapters.count <= 5 || (book.coverUrl ?? "").isEmpty || (book.author ?? "").isEmpty) {
                 Task { [weak self] in
                     await self?.refreshFullTocAndMetadata(silent: true)
@@ -186,7 +186,7 @@ final class ReaderViewModel {
 
     /// Fetches full book catalog and updates cover/author/intro metadata without disrupting current reading position.
     func refreshFullTocAndMetadata(silent: Bool = false) async {
-        guard book.sourceId != "builtin" else { return }
+        guard book.sourceId != "builtin" && book.sourceId != "local" else { return }
         guard !isLoadingToc else { return }
         isLoadingToc = true
         hasAttemptedAutoToc = true
@@ -266,7 +266,7 @@ final class ReaderViewModel {
     }
 
     func ensureTocLoadedWhenOpeningSheet() {
-        guard book.sourceId != "builtin" else { return }
+        guard book.sourceId != "builtin" && book.sourceId != "local" else { return }
         if chapters.count <= 5 && !isLoadingToc && !hasAttemptedAutoToc {
             Task { await refreshFullTocAndMetadata(silent: false) }
         }

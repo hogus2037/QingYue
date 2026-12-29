@@ -627,6 +627,8 @@ struct SourcesView: View {
     @State private var showCreateSourceSheet = false
     @State private var editingSource: BookSourceRecord?
     @State private var activeChallenge: PendingSourceChallenge?
+    @State private var activeExploreSource: BookSourceRecord?
+    @State private var activeLoginTarget: SourceLoginTarget?
     @State private var showTestKeywordAlert = false
     @State private var keywordDraft = ""
     @State private var showFailedCleanupDialog = false
@@ -734,6 +736,19 @@ struct SourcesView: View {
                     Task { await store.testSingleSource(item.source, forceWebView: true, container: container) }
                 }
             }
+            .sheet(item: $activeExploreSource) { src in
+                NavigationStack {
+                    ExploreBooksView(source: src)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button("关闭") { activeExploreSource = nil }
+                            }
+                        }
+                }
+            }
+            .sheet(item: $activeLoginTarget) { target in
+                SourceLoginSheet(target: target)
+            }
             .onAppear {
                 store.reload(container: container)
                 #if DEBUG
@@ -813,6 +828,10 @@ struct SourcesView: View {
                         },
                         onChallenge: { url in
                             activeChallenge = PendingSourceChallenge(source: src, challengeURL: url)
+                        },
+                        onExplore: src.hasExplore ? { activeExploreSource = src } : nil,
+                        onLogin: src.resolvedLoginURL.map { loginURL in
+                            { activeLoginTarget = SourceLoginTarget(sourceName: src.name, loginURL: loginURL) }
                         }
                     )
                 }
@@ -907,7 +926,24 @@ struct SourcesView: View {
         }
 
         // 4. Utilities
+        let exploreCount = store.sources.filter { $0.enabled && $0.hasExplore }.count
         Section("工具") {
+            if exploreCount > 0 {
+                NavigationLink {
+                    ExploreSourcesDirectoryView(sources: store.sources)
+                } label: {
+                    HStack(spacing: 12) {
+                        categoryIcon("safari.fill", tint: .orange)
+                        Text("发现书库")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text("\(exploreCount)")
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
             NavigationLink {
                 ReplaceRulesView()
             } label: {
@@ -979,6 +1015,8 @@ private struct SourceCategoryListView: View {
     @State private var selectedIds: Set<String> = []
     @State private var editingSource: BookSourceRecord?
     @State private var activeChallenge: PendingSourceChallenge?
+    @State private var activeExploreSource: BookSourceRecord?
+    @State private var activeLoginTarget: SourceLoginTarget?
     @State private var confirmDeleteTitle = ""
     @State private var confirmDeleteIds: [String] = []
     @State private var showDeleteConfirm = false
@@ -1093,6 +1131,10 @@ private struct SourceCategoryListView: View {
                         },
                         onChallenge: { url in
                             activeChallenge = PendingSourceChallenge(source: src, challengeURL: url)
+                        },
+                        onExplore: src.hasExplore ? { activeExploreSource = src } : nil,
+                        onLogin: src.resolvedLoginURL.map { loginURL in
+                            { activeLoginTarget = SourceLoginTarget(sourceName: src.name, loginURL: loginURL) }
                         }
                     )
                 }
@@ -1184,6 +1226,19 @@ private struct SourceCategoryListView: View {
             ChallengeVerificationSheet(url: item.challengeURL) {
                 Task { await store.testSingleSource(item.source, forceWebView: true, container: container) }
             }
+        }
+        .sheet(item: $activeExploreSource) { src in
+            NavigationStack {
+                ExploreBooksView(source: src)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("关闭") { activeExploreSource = nil }
+                        }
+                    }
+            }
+        }
+        .sheet(item: $activeLoginTarget) { target in
+            SourceLoginSheet(target: target)
         }
     }
 
@@ -1314,6 +1369,8 @@ private struct SourceListRow: View {
     let onToggleWebView: () -> Void
     let onDelete: () -> Void
     let onChallenge: (URL) -> Void
+    var onExplore: (() -> Void)? = nil
+    var onLogin: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .center, spacing: 11) {
@@ -1387,6 +1444,16 @@ private struct SourceListRow: View {
             }
             Button(action: onTest) {
                 Label("测试此书源", systemImage: "play.circle")
+            }
+            if let onExplore {
+                Button(action: onExplore) {
+                    Label("浏览发现页", systemImage: "safari")
+                }
+            }
+            if let onLogin {
+                Button(action: onLogin) {
+                    Label("登录站点（获取 Cookie）", systemImage: "person.badge.key")
+                }
             }
             Button(action: onToggleWebView) {
                 Label(source.preferWebView ? "切换为 HTTP 模式" : "切换为 WebView 模式", systemImage: "network")

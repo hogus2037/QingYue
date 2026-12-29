@@ -15,6 +15,8 @@ final class AppContainer {
     let sourceRepo: SourceRepository
     let contentService: SourceContentService
     let preloadScheduler: PreloadScheduler
+    let backupService: BackupService
+    let webDAVClient: WebDAVClient
 
     var activeReaderTarget: ReaderLaunchTarget?
     var bookshelfRefreshToken = UUID()
@@ -29,12 +31,18 @@ final class AppContainer {
             self.sourceRepo = SourceRepository(database: db)
             self.contentService = SourceContentService(sourceRepo: sourceRepo, bookRepo: bookRepo)
             self.preloadScheduler = PreloadScheduler(contentService: contentService, bookRepo: bookRepo)
+            self.backupService = BackupService(bookRepo: bookRepo, sourceRepo: sourceRepo)
+            self.webDAVClient = WebDAVClient()
 
             try sourceRepo.seedDefaultsIfNeeded()
             try bookRepo.seedSampleBookIfNeeded()
         } catch {
             fatalError("Failed to initialize NovelReader database: \(error)")
         }
+    }
+
+    func notifyBookshelfChanged() {
+        bookshelfRefreshToken = UUID()
     }
 
     func openReader(book: BookRecord, chapterId: String? = nil, candidateSources: [SearchBookResult]? = nil) {

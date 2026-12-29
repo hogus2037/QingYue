@@ -498,7 +498,7 @@ struct ReaderContainerView: View {
                     }
                 }
 
-                if vm.book.sourceId != "builtin" {
+                if vm.book.sourceId != "builtin" && vm.book.sourceId != "local" {
                     Button {
                         showChangeSource = true
                     } label: {
@@ -527,12 +527,12 @@ struct ReaderContainerView: View {
                 }
 
                 Menu {
-                    Button {
-                        Task { await vm.reloadCurrentChapter() }
-                    } label: {
-                        Label("重新抓取本章", systemImage: "arrow.clockwise")
-                    }
-                    if vm.book.sourceId != "builtin" {
+                    if vm.book.sourceId != "builtin" && vm.book.sourceId != "local" {
+                        Button {
+                            Task { await vm.reloadCurrentChapter() }
+                        } label: {
+                            Label("重新抓取本章", systemImage: "arrow.clockwise")
+                        }
                         Button {
                             showChangeSource = true
                         } label: {

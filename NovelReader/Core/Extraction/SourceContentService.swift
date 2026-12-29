@@ -113,6 +113,73 @@ final class SourceContentService: @unchecked Sendable {
         return results
     }
 
+    /// Fetches a single page of discovery results from a Legado `exploreUrl` category template
+    /// using `ruleExplore` (with automatic `ruleSearch` fallback via `effectiveExploreRule`).
+    func fetchExplore(
+        urlTemplate: String,
+        page: Int = 1,
+        sourceRecord: BookSourceRecord,
+        forceWebView: Bool = false
+    ) async throws -> [SearchBookResult] {
+        guard let legado = sourceRecord.decodedLegadoSource(),
+              let ruleExplore = legado.effectiveExploreRule else {
+            return []
+        }
+
+        let trimmedTemplate = urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTemplate.isEmpty else { return [] }
+
+        let spec = LegadoRequestSpec.parse(
+            template: trimmedTemplate,
+            baseUrl: legado.bookSourceUrl,
+            key: nil,
+            page: page,
+            defaultHeadersJson: legado.header,
+            source: legado
+        )
+
+        let startedAt = Date()
+        let preferWebView = forceWebView || sourceRecord.preferWebView || spec.webView
+        let (html, finalURL) = try await load(spec: spec, preferWebView: preferWebView, highPriority: true)
+        let elapsedMs = max(1, Int(Date().timeIntervalSince(startedAt) * 1000))
+
+        let items = (try? LegadoRuleEngine.evalElements(
+            rule: ruleExplore.bookList,
+            content: html,
+            baseUrl: finalURL.absoluteString,
+            source: legado
+        )) ?? []
+
+        var results: [SearchBookResult] = []
+        results.reserveCapacity(items.count)
+        for itemHTML in items {
+            let name = (try? LegadoRuleEngine.evalElementString(rule: ruleExplore.name, htmlSnippet: itemHTML, baseUrl: finalURL.absoluteString, source: legado)) ?? ""
+            let bookUrl = (try? LegadoRuleEngine.evalElementString(rule: ruleExplore.bookUrl, htmlSnippet: itemHTML, baseUrl: finalURL.absoluteString, source: legado)) ?? ""
+            guard !name.isEmpty, !bookUrl.isEmpty else { continue }
+
+            let author = try? LegadoRuleEngine.evalElementString(rule: ruleExplore.author, htmlSnippet: itemHTML, baseUrl: finalURL.absoluteString, source: legado)
+            let coverUrl = try? LegadoRuleEngine.evalElementString(rule: ruleExplore.coverUrl, htmlSnippet: itemHTML, baseUrl: finalURL.absoluteString, source: legado)
+            let intro = try? LegadoRuleEngine.evalElementString(rule: ruleExplore.intro, htmlSnippet: itemHTML, baseUrl: finalURL.absoluteString, source: legado)
+            let lastChapter = try? LegadoRuleEngine.evalElementString(rule: ruleExplore.lastChapter, htmlSnippet: itemHTML, baseUrl: finalURL.absoluteString, source: legado)
+
+            results.append(
+                SearchBookResult(
+                    sourceId: sourceRecord.id,
+                    sourceName: sourceRecord.name,
+                    title: name,
+                    author: author?.isEmpty == true ? nil : author,
+                    bookUrl: LegadoRequestSpec.resolveURL(bookUrl, baseUrl: finalURL.absoluteString),
+                    coverUrl: coverUrl?.isEmpty == true ? nil : LegadoRequestSpec.resolveURL(coverUrl ?? "", baseUrl: finalURL.absoluteString),
+                    intro: intro?.isEmpty == true ? nil : intro,
+                    latestChapter: lastChapter?.isEmpty == true ? nil : lastChapter,
+                    sourceWeight: sourceRecord.weight,
+                    responseTimeMs: elapsedMs
+                )
+            )
+        }
+        return results
+    }
+
     func fetchToc(bookUrl: String, tocUrl: String?, sourceRecord: BookSourceRecord?) async throws -> [TocChapterItem] {
         let result = try await fetchBookInfoAndToc(
             bookUrl: bookUrl,
