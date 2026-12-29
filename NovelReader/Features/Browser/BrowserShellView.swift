@@ -76,7 +76,6 @@ final class BrowserController: NSObject {
 
     override init() {
         let wv = WKWebView(frame: .zero, configuration: WebSessionManager.shared.makeSharedConfiguration())
-        wv.customUserAgent = HTTPExecutor.defaultMobileUA
         wv.allowsBackForwardNavigationGestures = true
         self.webView = wv
         super.init()
@@ -118,7 +117,7 @@ final class BrowserController: NSObject {
 
     func toggleDesktopMode() {
         isDesktopMode.toggle()
-        webView.customUserAgent = isDesktopMode ? Self.desktopUA : HTTPExecutor.defaultMobileUA
+        webView.customUserAgent = isDesktopMode ? Self.desktopUA : nil
         flashStatus(isDesktopMode ? "已切换为桌面版 UA" : "已切换为移动版 UA")
         if !showStartPage, currentURL != nil {
             webView.reload()

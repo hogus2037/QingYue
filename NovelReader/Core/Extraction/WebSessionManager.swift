@@ -47,6 +47,7 @@ final class WebSessionManager: NSObject {
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+        config.applicationNameForUserAgent = HTTPExecutor.safariVersionSuffix
         return config
     }
 
@@ -307,7 +308,6 @@ final class WebSessionManager: NSObject {
             return hiddenWebView
         }
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: makeSharedConfiguration())
-        webView.customUserAgent = HTTPExecutor.defaultMobileUA
         webView.navigationDelegate = self
         webView.alpha = 0.001
         webView.isUserInteractionEnabled = false

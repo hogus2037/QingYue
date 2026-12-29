@@ -1126,6 +1126,7 @@ struct ChallengeVerificationSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var hasCompleted = false
     @State private var statusBanner = "请在下方手动完成人机验证，验证通过后将自动关闭并返回。"
+    @State private var reloadTrigger = 0
 
     var body: some View {
         NavigationStack {
@@ -1143,9 +1144,13 @@ struct ChallengeVerificationSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(.secondarySystemBackground))
 
-                InteractiveChallengeWebView(url: url, onPassed: {
-                    completeIfNeeded()
-                })
+                InteractiveChallengeWebView(
+                    url: url,
+                    reloadTrigger: reloadTrigger,
+                    onPassed: {
+                        completeIfNeeded()
+                    }
+                )
             }
             .navigationTitle("完成人机验证")
             .navigationBarTitleDisplayMode(.inline)
@@ -1153,7 +1158,14 @@ struct ChallengeVerificationSheet: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("取消") { dismiss() }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        reloadTrigger += 1
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .accessibilityLabel("刷新验证页")
+
                     Button("继续") {
                         completeIfNeeded()
                     }
@@ -1178,15 +1190,15 @@ struct ChallengeVerificationSheet: View {
 
 private struct InteractiveChallengeWebView: UIViewRepresentable {
     let url: URL
+    var reloadTrigger: Int = 0
     var onPassed: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(targetHost: url.host?.lowercased(), onPassed: onPassed)
+        Coordinator(targetHost: url.host?.lowercased(), initialReloadTrigger: reloadTrigger, onPassed: onPassed)
     }
 
     func makeUIView(context: Context) -> WKWebView {
         let webView = WKWebView(frame: .zero, configuration: WebSessionManager.shared.makeSharedConfiguration())
-        webView.customUserAgent = HTTPExecutor.defaultMobileUA
         webView.navigationDelegate = context.coordinator
         webView.load(URLRequest(url: url))
         return webView
@@ -1194,16 +1206,31 @@ private struct InteractiveChallengeWebView: UIViewRepresentable {
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
         context.coordinator.onPassed = onPassed
+        if reloadTrigger != context.coordinator.lastReloadTrigger {
+            context.coordinator.lastReloadTrigger = reloadTrigger
+            context.coordinator.resetPassState()
+            if uiView.url != nil {
+                uiView.reload()
+            } else {
+                uiView.load(URLRequest(url: url))
+            }
+        }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         let targetHost: String?
+        var lastReloadTrigger: Int
         var onPassed: (() -> Void)?
         private var didTriggerPass = false
 
-        init(targetHost: String?, onPassed: (() -> Void)?) {
+        init(targetHost: String?, initialReloadTrigger: Int, onPassed: (() -> Void)?) {
             self.targetHost = targetHost
+            self.lastReloadTrigger = initialReloadTrigger
             self.onPassed = onPassed
+        }
+
+        func resetPassState() {
+            didTriggerPass = false
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

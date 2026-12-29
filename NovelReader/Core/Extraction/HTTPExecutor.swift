@@ -24,7 +24,21 @@ enum FetchError: LocalizedError {
 final class HTTPExecutor: @unchecked Sendable {
     private let session: URLSession
 
-    static let defaultMobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+    /// Safari version suffix derived from the running iOS version (e.g. "Version/18.6 Safari/604.1"),
+    /// used by `WKWebViewConfiguration.applicationNameForUserAgent` so WebViews keep the real OS/WebKit UA.
+    static let safariVersionSuffix: String = {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        return "Version/\(v.majorVersion).\(v.minorVersion) Safari/604.1"
+    }()
+
+    /// Mobile Safari User-Agent aligned with the running iOS version so URLSession and WKWebView stay consistent.
+    static let defaultMobileUA: String = {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        let osToken = v.patchVersion > 0
+            ? "\(v.majorVersion)_\(v.minorVersion)_\(v.patchVersion)"
+            : "\(v.majorVersion)_\(v.minorVersion)"
+        return "Mozilla/5.0 (iPhone; CPU iPhone OS \(osToken) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(v.majorVersion).\(v.minorVersion) Mobile/15E148 Safari/604.1"
+    }()
 
     init() {
         let config = URLSessionConfiguration.default
