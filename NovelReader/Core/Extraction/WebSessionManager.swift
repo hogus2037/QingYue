@@ -11,8 +11,8 @@ final class WebSessionManager: NSObject {
 
     var pendingChallengeURL: URL?
     var isFetchingBackground = false
+    private(set) var isInteractiveChallengeActive = false
 
-    private let sharedProcessPool = WKProcessPool()
     private var hiddenWebView: WKWebView?
     private var activeContinuation: CheckedContinuation<(html: String, finalURL: URL), Error>?
     private var timeoutTask: Task<Void, Never>?
@@ -54,12 +54,49 @@ final class WebSessionManager: NSObject {
 
     func makeSharedConfiguration() -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
-        config.processPool = sharedProcessPool
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
-        config.applicationNameForUserAgent = HTTPExecutor.safariVersionSuffix
+        config.defaultWebpagePreferences.preferredContentMode = .mobile
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
+        // Keep the native iOS WebKit User-Agent untouched: appending `Version/x.y Safari/604.1`
+        // via `applicationNameForUserAgent` puts `Version/` *after* `Mobile/15E148` (non-standard order)
+        // which Cloudflare Turnstile flags as an incompatible browser/extension configuration.
         return config
+    }
+
+    /// Strips ephemeral Cloudflare challenge query parameters (`__cf_chl_*`) so the visible
+    /// verification sheet starts a clean challenge session instead of replaying a stale token.
+    nonisolated static func sanitizedChallengeURL(_ url: URL) -> URL {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let queryItems = components.queryItems, !queryItems.isEmpty else {
+            return url
+        }
+        let filtered = queryItems.filter { item in
+            let name = item.name.lowercased()
+            return !name.hasPrefix("__cf_chl_") && name != "cf_chl_tk"
+        }
+        guard filtered.count != queryItems.count else { return url }
+        components.queryItems = filtered.isEmpty ? nil : filtered
+        return components.url ?? url
+    }
+
+    /// Pauses background off-screen WebView fetches while an interactive verification sheet is open
+    /// so background requests do not contend with Cloudflare Turnstile's session/cookies.
+    func beginInteractiveChallenge() {
+        isInteractiveChallengeActive = true
+        idleCleanupTask?.cancel()
+        idleCleanupTask = nil
+        if !isProcessingQueue {
+            releaseHiddenWebView()
+        }
+    }
+
+    /// Resumes any queued background WebView fetches once the interactive verification sheet closes.
+    func endInteractiveChallenge() {
+        guard isInteractiveChallengeActive else { return }
+        isInteractiveChallengeActive = false
+        pumpQueueIfNeeded()
     }
 
     /// Loads `url` in an attached off-screen WebView sharing the same cookie jar as the visible browser.
@@ -78,7 +115,7 @@ final class WebSessionManager: NSObject {
     }
 
     private func pumpQueueIfNeeded() {
-        guard !isProcessingQueue, !pendingQueue.isEmpty else { return }
+        guard !isInteractiveChallengeActive, !isProcessingQueue, !pendingQueue.isEmpty else { return }
         let next = pendingQueue.removeFirst()
         isProcessingQueue = true
         isFetchingBackground = true

@@ -1145,7 +1145,7 @@ struct ChallengeVerificationSheet: View {
                 .background(Color(.secondarySystemBackground))
 
                 InteractiveChallengeWebView(
-                    url: url,
+                    url: WebSessionManager.sanitizedChallengeURL(url),
                     reloadTrigger: reloadTrigger,
                     onPassed: {
                         completeIfNeeded()
@@ -1154,6 +1154,12 @@ struct ChallengeVerificationSheet: View {
             }
             .navigationTitle("完成人机验证")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                WebSessionManager.shared.beginInteractiveChallenge()
+            }
+            .onDisappear {
+                WebSessionManager.shared.endInteractiveChallenge()
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("取消") { dismiss() }
@@ -1188,6 +1194,41 @@ struct ChallengeVerificationSheet: View {
     }
 }
 
+/// Defers the initial `WKWebView.load` until the view is attached to a window with a non-zero
+/// layout size, preventing Cloudflare Turnstile from running environment checks in a `0x0` viewport
+/// (which triggers "Incompatible browser extension or network configuration" until CF auto-reloads).
+private final class ChallengeHostingWebView: WKWebView {
+    private var pendingInitialURL: URL?
+
+    func scheduleInitialLoad(_ url: URL) {
+        pendingInitialURL = url
+        startInitialLoadIfReady()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        startInitialLoadIfReady()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        startInitialLoadIfReady()
+    }
+
+    private func startInitialLoadIfReady() {
+        guard let url = pendingInitialURL,
+              window != nil,
+              bounds.width >= 100,
+              bounds.height >= 100 else {
+            return
+        }
+        pendingInitialURL = nil
+        var req = URLRequest(url: url)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        load(req)
+    }
+}
+
 private struct InteractiveChallengeWebView: UIViewRepresentable {
     let url: URL
     var reloadTrigger: Int = 0
@@ -1198,9 +1239,14 @@ private struct InteractiveChallengeWebView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
-        let webView = WKWebView(frame: .zero, configuration: WebSessionManager.shared.makeSharedConfiguration())
+        let webView = ChallengeHostingWebView(
+            frame: CGRect(x: 0, y: 0, width: 390, height: 760),
+            configuration: WebSessionManager.shared.makeSharedConfiguration()
+        )
         webView.navigationDelegate = context.coordinator
-        webView.load(URLRequest(url: url))
+        webView.uiDelegate = context.coordinator
+        webView.allowsBackForwardNavigationGestures = true
+        webView.scheduleInitialLoad(url)
         return webView
     }
 
@@ -1209,15 +1255,13 @@ private struct InteractiveChallengeWebView: UIViewRepresentable {
         if reloadTrigger != context.coordinator.lastReloadTrigger {
             context.coordinator.lastReloadTrigger = reloadTrigger
             context.coordinator.resetPassState()
-            if uiView.url != nil {
-                uiView.reload()
-            } else {
-                uiView.load(URLRequest(url: url))
-            }
+            var req = URLRequest(url: url)
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            uiView.load(req)
         }
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let targetHost: String?
         var lastReloadTrigger: Int
         var onPassed: (() -> Void)?
@@ -1231,6 +1275,26 @@ private struct InteractiveChallengeWebView: UIViewRepresentable {
 
         func resetPassState() {
             didTriggerPass = false
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        ) {
+            decisionHandler(.allow)
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+                webView.load(URLRequest(url: url))
+            }
+            return nil
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
